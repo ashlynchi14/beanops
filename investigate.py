@@ -22,9 +22,9 @@ from decimal import Decimal
 from enum import Enum
 from typing import Any
 
+from models import DEFAULT_MODEL, get_model
 from reconcile import ZERO, CloseoutError, Reconciliation, Status, to_money
 
-DEFAULT_MODEL = "claude-opus-5-5"
 MAX_HYPOTHESES = 10
 MAX_EXPLANATION_CHARS = 600
 MAX_EVIDENCE_TEXT_CHARS = 1000
@@ -529,38 +529,27 @@ def build_user_message(recon: Reconciliation, evidence: tuple[Evidence, ...]) ->
     return "<case_data>\n" + json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=1) + "\n</case_data>"
 
 
-def build_request(recon: Reconciliation, evidence: tuple[Evidence, ...], model: str = DEFAULT_MODEL) -> dict:
-    """Keyword arguments for client.beta.messages.create(). Pure: no network."""
+def build_request(recon: Reconciliation, evidence: tuple[Evidence, ...], model: str = DEFAULT_MODEL,
+                  effort: str | None = None, max_tokens: int = 16000) -> dict:
+    """Keyword arguments for client.messages.create(). Pure: no network.
+
+    No automatic model fallback: every result must be attributable to the one
+    model named here. Effort is always sent explicitly (defaults differ by model).
+    """
+    info = get_model(model)
     return {
         "model": model,
-        "max_tokens": 16000,
+        "max_tokens": max_tokens,
         "system": SYSTEM_PROMPT,
         "messages": [{"role": "user", "content": build_user_message(recon, evidence)}],
-        "output_config": {"effort": "medium", "format": {"type": "json_schema", "schema": OUTPUT_SCHEMA}},
-        # Server-side fallback: if a safety classifier declines, the API retries on a fallback model.
-        "betas": ["server-side-fallback-2026-07-01"],
-        "fallbacks": "default",
+        "output_config": {"effort": effort or info.default_effort,
+                          "format": {"type": "json_schema", "schema": OUTPUT_SCHEMA}},
     }
 
 
-def parse_model_text(text: str) -> list:
-    """Extract the hypotheses list from the model's JSON text."""
-    try:
-        data = json.loads(text)
-    except (TypeError, json.JSONDecodeError) as exc:
-        raise InvestigationError(f"La respuesta del modelo no es JSON válido: {exc}") from None
-    if not isinstance(data, dict) or not isinstance(data.get("hypotheses"), list):
-        raise InvestigationError("La respuesta del modelo no contiene la lista 'hypotheses'.")
-    return data["hypotheses"]
-
-
-def request_hypotheses(client: Any, recon: Reconciliation, evidence: tuple[Evidence, ...],
-                       model: str = DEFAULT_MODEL) -> list:
-    """Make ONE paid API call and return the raw (untrusted) proposals.
-
-    `client` is an anthropic.Anthropic instance, or a fake in tests.
-    """
-    response = client.beta.messages.create(**build_request(recon, evidence, model))
+def call_structured(client: Any, request: dict) -> tuple[str, Any]:
+    """Send one request; return (json_text, raw_response). Raises InvestigationError on unusable replies."""
+    response = client.messages.create(**request)
     if response.stop_reason == "refusal":
         raise InvestigationError("El modelo rechazó la solicitud; no se registró ninguna conclusión.")
     if response.stop_reason == "max_tokens":
@@ -568,12 +557,33 @@ def request_hypotheses(client: Any, recon: Reconciliation, evidence: tuple[Evide
     text = next((b.text for b in response.content if getattr(b, "type", None) == "text"), None)
     if text is None:
         raise InvestigationError("El modelo no devolvió texto.")
+    return text, response
+
+
+def parse_model_text(text: str, key: str = "hypotheses") -> list:
+    """Extract the proposals list from the model's JSON text."""
+    try:
+        data = json.loads(text)
+    except (TypeError, json.JSONDecodeError) as exc:
+        raise InvestigationError(f"La respuesta del modelo no es JSON válido: {exc}") from None
+    if not isinstance(data, dict) or not isinstance(data.get(key), list):
+        raise InvestigationError(f"La respuesta del modelo no contiene la lista '{key}'.")
+    return data[key]
+
+
+def request_hypotheses(client: Any, recon: Reconciliation, evidence: tuple[Evidence, ...],
+                       model: str = DEFAULT_MODEL, effort: str | None = None) -> list:
+    """Make ONE paid API call and return the raw (untrusted) proposals.
+
+    `client` is an anthropic.Anthropic instance, or a fake in tests.
+    """
+    text, _ = call_structured(client, build_request(recon, evidence, model, effort))
     return parse_model_text(text)
 
 
 def investigate(client: Any, recon: Reconciliation, evidence: tuple[Evidence, ...],
-                model: str = DEFAULT_MODEL) -> InvestigationResult:
+                model: str = DEFAULT_MODEL, effort: str | None = None) -> InvestigationResult:
     """Full investigation. Skips the API call entirely when the drawer balances."""
     if recon.status is Status.BALANCED:
         return validate_hypotheses([], recon, evidence)
-    return validate_hypotheses(request_hypotheses(client, recon, evidence, model), recon, evidence)
+    return validate_hypotheses(request_hypotheses(client, recon, evidence, model, effort), recon, evidence)

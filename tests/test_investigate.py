@@ -301,7 +301,7 @@ class FakeClient:
         self.calls = []
         content = [SimpleNamespace(type="text", text=text)] if text is not None else []
         self._response = SimpleNamespace(stop_reason=stop_reason, content=content)
-        self.beta = SimpleNamespace(messages=SimpleNamespace(create=self._create))
+        self.messages = SimpleNamespace(create=self._create)
 
     def _create(self, **kwargs):
         self.calls.append(kwargs)
@@ -315,7 +315,9 @@ def test_investigate_end_to_end_with_fake_model():
     res = investigate(client, r, e)
     assert res.outcome is Outcome.FULLY_EXPLAINED
     sent = client.calls[0]
-    assert sent["model"] == "claude-opus-5-5"
+    assert sent["model"] == "claude-haiku-5-5"
+    assert sent["output_config"]["effort"] == "medium"
+    assert "fallbacks" not in sent and "betas" not in sent  # results must be attributable to one model
     assert sent["output_config"]["format"]["schema"] == OUTPUT_SCHEMA
     assert "Compré leche por $185" in sent["messages"][0]["content"]
 
@@ -352,3 +354,15 @@ def test_request_is_deterministic():
 def test_schema_enum_matches_categories():
     enum = OUTPUT_SCHEMA["properties"]["hypotheses"]["items"]["properties"]["category"]["enum"]
     assert set(enum) == set(CATEGORIES)
+
+
+def test_effort_and_model_are_configurable():
+    r = shortage()
+    req = build_request(r, (), model="claude-sonnet-5-5", effort="low")
+    assert req["model"] == "claude-sonnet-5-5" and req["output_config"]["effort"] == "low"
+
+
+def test_unknown_model_rejected():
+    from models import UnknownModelError
+    with pytest.raises(UnknownModelError):
+        build_request(shortage(), (), model="gpt-something")
