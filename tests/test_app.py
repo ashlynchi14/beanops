@@ -6,7 +6,7 @@ import pytest
 from streamlit.testing.v1 import AppTest
 
 ROOT = Path(__file__).resolve().parent.parent
-CASES = json.loads((ROOT / "cases.json").read_text(encoding="utf-8"))["cases"]
+CASES = json.loads((ROOT / "datasets" / "dev.json").read_text(encoding="utf-8"))["cases"]
 
 
 def run(choice_index: int) -> AppTest:

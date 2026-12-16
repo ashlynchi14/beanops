@@ -1,4 +1,4 @@
-"""Run every synthetic case in cases.json through the REAL business logic.
+"""Run every synthetic case in datasets/dev.json through the REAL business logic.
 
 Nothing here re-implements a formula: the test imports reconcile.py and
 investigate.py and compares their output with hand-computed expectations.
@@ -13,7 +13,7 @@ import pytest
 from investigate import parse_evidence, validate_hypotheses
 from reconcile import reconcile_dict
 
-DATA = json.loads((Path(__file__).resolve().parent.parent / "cases.json").read_text(encoding="utf-8"))
+DATA = json.loads((Path(__file__).resolve().parent.parent / "datasets" / "dev.json").read_text(encoding="utf-8"))
 CASES = DATA["cases"]
 IDS = [c["id"] for c in CASES]
 

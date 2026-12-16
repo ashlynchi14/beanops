@@ -40,7 +40,7 @@ from reconcile import (
 
 load_dotenv()
 ENV_MODEL = os.getenv("ANTHROPIC_MODEL", DEFAULT_MODEL)
-CASES_PATH = Path(__file__).with_name("cases.json")
+CASES_PATH = Path(__file__).parent / "datasets" / "dev.json"
 
 st.set_page_config(page_title="BeanOps · Cierre de caja", page_icon="☕")
 
