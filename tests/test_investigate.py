@@ -364,3 +364,73 @@ def test_schema_enum_matches_categories():
 
 def test_effort_is_passed_through():
     assert build_request(shortage(), (), effort="low").effort == "low"
+
+
+# ------------------------------------------------------------------ reversals and purchase/sale guide (dev-only)
+
+from investigate import CATEGORIES, SYSTEM_PROMPT, is_reversal
+
+
+@pytest.mark.parametrize("text", [
+    "El cliente me devolvió los $100",
+    "Nos devolvieron $50 del cambio",
+    "Se corrigió el cobro de $80",
+    "Regresé los $40 a la caja",
+    "Repuse $60 a la caja con mi dinero",
+    "Ya están en la caja los $100",
+    "Reembolsaron $30",
+    "Se canceló el gasto de $45",
+])
+def test_reversal_wording_detected(text):
+    assert is_reversal(text)
+
+
+@pytest.mark.parametrize("text", [
+    "Le regresé $20 de cambio al cliente",     # normal change-giving, not a reversal
+    "Le di $100 de cambio de más",
+    "Compré leche por $185",
+    "Vendí 2 conchas por $60 sin registrar",
+])
+def test_ordinary_notes_not_reversals(text):
+    assert not is_reversal(text)
+
+
+def _shortage(counted="3880.00"):
+    return reconcile_dict({"opening_float": "1000", "total_sales": "6000", "card_payments": "3000",
+                           "expenses": [], "counted_cash": counted})
+
+
+def test_reversed_amount_rejected_but_other_causes_survive():
+    r = _shortage()
+    ev = parse_evidence([
+        {"id": "N1", "text": "Di $100 de cambio de más", "amount": "100", "method": "efectivo"},
+        {"id": "N2", "text": "El cliente me devolvió los $100", "amount": "100", "method": "efectivo"},
+        {"id": "N3", "text": "Pagué gas $120", "amount": "120", "method": "efectivo"},
+    ], r)
+    res = validate_hypotheses([
+        {"evidence_ids": ["N1"], "category": "excess_change_given", "amount": "100.00", "explanation": "x"},
+        {"evidence_ids": ["N3"], "category": "unrecorded_cash_expense", "amount": "120.00", "explanation": "x"},
+    ], r, ev)
+    assert [a.hypothesis.amount for a in res.accepted] == [Decimal("120.00")]
+    assert res.rejected[0].reasons[0].code.value == "reversed"
+    assert "N2" in res.rejected[0].reasons[0].message
+    assert res.explained + res.unresolved == r.discrepancy
+
+
+def test_reversal_of_different_amount_does_not_block():
+    r = _shortage()
+    ev = parse_evidence([
+        {"id": "N1", "text": "Pagué gas $120", "amount": "120", "method": "efectivo"},
+        {"id": "N2", "text": "Me devolvieron $20 de otra cosa", "amount": "20", "method": "efectivo"},
+    ], r)
+    res = validate_hypotheses([{"evidence_ids": ["N1"], "category": "unrecorded_cash_expense",
+                                "amount": "120.00", "explanation": "x"}], r, ev)
+    assert len(res.accepted) == 1
+
+
+def test_every_category_has_spanish_direction_guide_in_prompt():
+    for key, cat in CATEGORIES.items():
+        assert cat.guide and ("faltante" in cat.guide or "sobrante" in cat.guide)
+        assert key in SYSTEM_PROMPT and cat.guide in SYSTEM_PROMPT
+    assert "Nunca usar para compras" in CATEGORIES["unrecorded_cash_sale"].guide
+    assert "returned" in SYSTEM_PROMPT and "purchase" in SYSTEM_PROMPT

@@ -41,23 +41,35 @@ class Category:
     effect: Status  # SHORTAGE or OVERAGE: which direction this cause moves the drawer
     methods: frozenset[str] | None  # payment methods the evidence may have; None = any
     label: str  # Spanish, shown to staff
+    guide: str = ""  # Spanish: typical wording and which way money moves (for the model)
 
 
 CATEGORIES: dict[str, Category] = {
     # Cash left the drawer and was not written down.
-    "unrecorded_cash_expense": Category(Status.SHORTAGE, frozenset({"efectivo"}), "Gasto en efectivo no registrado"),
+    "unrecorded_cash_expense": Category(Status.SHORTAGE, frozenset({"efectivo"}), "Gasto en efectivo no registrado",
+                                        "Se COMPRÓ o PAGÓ algo con efectivo de la caja y no se anotó ('compré', 'pagué', "
+                                        "'le pagué al proveedor'). SALE dinero de la caja → faltante."),
     # A sale is in the tablet total but was paid outside Clip (transfer, other terminal),
     # so cash_sales = total - Clip is overstated.
     "non_cash_payment_outside_clip": Category(
-        Status.SHORTAGE, frozenset({"tarjeta", "transferencia"}), "Pago no en efectivo fuera de Clip"
+        Status.SHORTAGE, frozenset({"tarjeta", "transferencia"}), "Pago no en efectivo fuera de Clip",
+        "Un cliente pagó por transferencia u otra terminal; la venta está en la tablet pero el dinero nunca entró "
+        "a la caja ni a Clip. Falta efectivo esperado → faltante."
     ),
     # A cancelled/unpaid order is still counted in the tablet total.
-    "voided_sale_in_total": Category(Status.SHORTAGE, None, "Venta cancelada que sigue en el total de la tablet"),
-    "excess_change_given": Category(Status.SHORTAGE, frozenset({"efectivo"}), "Se entregó cambio de más"),
+    "voided_sale_in_total": Category(Status.SHORTAGE, None, "Venta cancelada que sigue en el total de la tablet",
+                                     "Un pedido se canceló o no se cobró pero sigue sumado en la tablet. "
+                                     "Ese dinero nunca entró → faltante."),
+    "excess_change_given": Category(Status.SHORTAGE, frozenset({"efectivo"}), "Se entregó cambio de más",
+                                    "Se dio al cliente más cambio del debido. SALE dinero de la caja → faltante."),
     # Cash came in that the tablet does not know about.
-    "unrecorded_cash_sale": Category(Status.OVERAGE, frozenset({"efectivo"}), "Venta en efectivo no registrada en la tablet"),
-    "cash_tip_in_drawer": Category(Status.OVERAGE, frozenset({"efectivo"}), "Propina en efectivo guardada en la caja"),
-    "insufficient_change_given": Category(Status.OVERAGE, frozenset({"efectivo"}), "Se entregó cambio de menos"),
+    "unrecorded_cash_sale": Category(Status.OVERAGE, frozenset({"efectivo"}), "Venta en efectivo no registrada en la tablet",
+                                     "Se VENDIÓ o COBRÓ algo en efectivo que no se registró en la tablet ('vendí', 'cobré'). "
+                                     "ENTRA dinero a la caja → sobrante. Nunca usar para compras o pagos."),
+    "cash_tip_in_drawer": Category(Status.OVERAGE, frozenset({"efectivo"}), "Propina en efectivo guardada en la caja",
+                                  "Una propina en efectivo se guardó en la caja. ENTRA dinero → sobrante."),
+    "insufficient_change_given": Category(Status.OVERAGE, frozenset({"efectivo"}), "Se entregó cambio de menos",
+                                         "El cliente recibió menos cambio o se fue sin él. Queda dinero de más → sobrante."),
 }
 
 
@@ -183,6 +195,34 @@ def find_contradictions(evidence: tuple[Evidence, ...]) -> dict[str, set[str]]:
     return conflicts
 
 
+# Wording that says money came BACK to the drawer or an entry was corrected.
+# Deliberately narrow: "le regresé $20 de cambio" (normal change-giving) must NOT match.
+_REVERSAL = re.compile(
+    r"\b(?:me|nos|le|les)\s+(?:lo|la|los|las)?\s*devolvi\w*"      # me devolvió / nos devolvieron
+    r"|\bdevoluci[oó]n\b"
+    r"|\breembols\w*"                                             # reembolsaron / reembolso
+    r"|\b(?:regres|devolv|repus|reintegr)\w*\s+[^.;\n]{0,30}?\ba\s+la\s+caja"
+    r"|\bya\s+(?:est[aá]n?|qued[oó]|quedaron)\s+en\s+la\s+caja"
+    r"|\bse\s+corrigi[oó]\b|\bcorregid[oa]s?\b|\blo\s+correg\w*"
+    r"|\bse\s+(?:cancel|anul)\w*\s+el\s+(?:gasto|cobro|pago|cargo)",
+    re.IGNORECASE,
+)
+
+
+def is_reversal(text: str) -> bool:
+    return bool(_REVERSAL.search(text or ""))
+
+
+def find_reversed_amounts(evidence: tuple[Evidence, ...]) -> dict[Decimal, list[str]]:
+    """Amounts that some note says were returned, refunded or corrected → ids of those notes."""
+    out: dict[Decimal, list[str]] = {}
+    for e in evidence:
+        if is_reversal(e.text):
+            for amount in e.supported_amounts():
+                out.setdefault(amount, []).append(e.id)
+    return out
+
+
 # ---------------------------------------------------------------------------
 # Validation of model proposals
 # ---------------------------------------------------------------------------
@@ -201,6 +241,7 @@ class Rejection(str, Enum):
     CONTRADICTORY_EVIDENCE = "contradictory_evidence"
     INCONSISTENT_EVIDENCE = "inconsistent_evidence"
     EVIDENCE_REUSED = "evidence_reused"
+    REVERSED = "reversed"
     COMBINED_EXCEEDS = "combined_exceeds_discrepancy"
 
 
@@ -308,7 +349,8 @@ def _parse_hypothesis(raw: Any) -> tuple[Hypothesis | None, list[Reason]]:
 
 
 def _individual_checks(h: Hypothesis, recon: Reconciliation, by_id: dict[str, Evidence],
-                       contradictions: dict[str, set[str]]) -> list[Reason]:
+                       contradictions: dict[str, set[str]],
+                       reversed_amounts: dict[Decimal, list[str]] | None = None) -> list[Reason]:
     """Rules that judge one hypothesis on its own. Returns every failed rule."""
     reasons: list[Reason] = []
     category = CATEGORIES[h.category]
@@ -382,6 +424,14 @@ def _individual_checks(h: Hypothesis, recon: Reconciliation, by_id: dict[str, Ev
             Rejection.INCONSISTENT_EVIDENCE,
             f"En {', '.join(inconsistent)} el monto capturado no coincide con el monto escrito en la descripción.",
         ))
+
+    reversal_ids = (reversed_amounts or {}).get(h.amount)
+    if reversal_ids:
+        reasons.append(Reason(
+            Rejection.REVERSED,
+            f"La evidencia {', '.join(reversal_ids)} indica que los ${h.amount:,.2f} se devolvieron o corrigieron; "
+            "ya no explican la diferencia.",
+        ))
     return reasons
 
 
@@ -395,6 +445,7 @@ def validate_hypotheses(raw_hypotheses: Any, recon: Reconciliation,
 
     by_id = {e.id: e for e in evidence}
     contradictions = find_contradictions(evidence)
+    reversed_amounts = find_reversed_amounts(evidence)
 
     # Pass 1: each proposal on its own.
     verdicts: list[tuple[Any, Hypothesis | None, list[Reason]]] = []
@@ -404,7 +455,7 @@ def validate_hypotheses(raw_hypotheses: Any, recon: Reconciliation,
             continue
         h, reasons = _parse_hypothesis(raw)
         if h is not None:
-            reasons = _individual_checks(h, recon, by_id, contradictions)
+            reasons = _individual_checks(h, recon, by_id, contradictions, reversed_amounts)
         verdicts.append((raw, h, reasons))
 
     # Pass 2: rules about the set of survivors. These reject *every* proposal
@@ -475,8 +526,13 @@ Rules:
 - A negative variance is a shortage (faltante); a positive variance is an overage (sobrante). Only propose categories that move the drawer in the observed direction.
 - Recorded expenses are already subtracted. Never propose them again.
 - If notes contradict each other, do not pick a side: leave that money unexplained.
+- If a note says money was later returned, refunded, put back in the drawer or corrected, the earlier note no longer explains the difference. Do not propose it.
+- Read the Spanish category guide below carefully. A purchase or payment ("compré", "pagué", "le pagué a…") takes money OUT of the drawer; a sale ("vendí", "cobré") brings money IN. Never classify a purchase as a sale.
 - Never accuse or identify anyone, and never suggest theft.
-- It is correct and expected to return an empty list when the evidence does not support any explanation. Do not try to make the totals balance."""
+- It is correct and expected to return an empty list when the evidence does not support any explanation. Do not try to make the totals balance.
+
+Guía de categorías (español):
+""" + "\n".join(f"- {key}: {cat.label}. {cat.guide}" for key, cat in CATEGORIES.items())
 
 OUTPUT_SCHEMA = {
     "type": "object",
@@ -519,7 +575,7 @@ def build_user_message(recon: Reconciliation, evidence: tuple[Evidence, ...]) ->
             "variance": str(recon.variance),
             "direction": recon.status.value,
         },
-        "categories": {k: {"effect": v.effect.value, "label": v.label} for k, v in CATEGORIES.items()},
+        "categories": {k: {"effect": v.effect.value, "label": v.label, "guia": v.guide} for k, v in CATEGORIES.items()},
         "evidence": [
             {"id": e.id, "text": e.text, "amount": str(e.amount) if e.amount is not None else None,
              "method": e.method, "refers_to_recorded_expense": e.expense_id}
