@@ -26,6 +26,8 @@ class ShiftInfo:
     counts: tuple[Decimal, ...] = ()  # every physical count, in order (first count, recounts)
     receipts: dict[str, str | None] = field(default_factory=dict)  # expense id → receipt ref or None
     simulated: bool = False  # investigation came from a hand-written simulated response
+    approved: frozenset[int] | None = None  # indexes of accepted explanations the manager approved; None = not tracked
+    method: str | None = None  # e.g. "agente local (experimental)"
 
 
 _STATUS = {Status.BALANCED: "CUADRA ✅", Status.SHORTAGE: "FALTANTE ⚠️", Status.OVERAGE: "SOBRANTE ⚠️"}
@@ -72,13 +74,19 @@ def build_report(recon: Reconciliation, info: ShiftInfo, review: Review | None =
         else:
             if info.simulated:
                 out.append("_(SIMULACIÓN de demostración, no es resultado de un modelo)_")
-            for a in result.accepted:
+            if info.method:
+                out.append(f"_Investigación: {info.method}_")
+            for i, a in enumerate(result.accepted):
                 h = a.hypothesis
-                out.append(f"• {h.label}: {money(h.amount)} (evidencia {', '.join(h.evidence_ids)})")
+                mark = "" if info.approved is None else (" ✔ aprobada" if i in info.approved else " ⏳ sin aprobar")
+                out.append(f"• {h.label}: {money(h.amount)} (evidencia {', '.join(h.evidence_ids)}){mark}")
             if not result.accepted:
                 out.append("• Ninguna respaldada por la evidencia.")
             if result.rejected:
                 out.append(f"_{len(result.rejected)} propuesta(s) de la IA descartada(s) por no cumplir las reglas._")
+            if info.approved is not None and result.accepted:
+                ok = sum((a.hypothesis.amount for i, a in enumerate(result.accepted) if i in info.approved), Decimal(0))
+                out.append(f"Aprobado por el encargado: {money(ok)} de {money(result.explained)}")
             out.append(f"Sin explicar: *{money(result.unresolved)}*"
                        + (" ✅" if result.outcome is Outcome.FULLY_EXPLAINED else ""))
         if review is not None and review.findings:

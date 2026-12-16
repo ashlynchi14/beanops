@@ -22,6 +22,7 @@ import pandas as pd
 import streamlit as st
 from dotenv import load_dotenv
 
+from agent import MAX_STEPS, build_context, run_agent
 from cash_count import DENOMINATIONS, CountError, count_total
 from investigate import (
     PAYMENT_METHODS,
@@ -47,6 +48,7 @@ SAMPLES = ROOT / "datasets" / "samples"
 ENV_MODEL = os.getenv("BEANOPS_MODEL") or os.getenv("ANTHROPIC_MODEL") or DEFAULT_MODEL
 SHIFTS = ("Mañana", "Tarde", "Noche")
 SALES_MODES = ("Capturar totales", "Importar CSV")
+INV_MODES = ("Una llamada (predeterminado)", "Agente (experimental)")
 
 st.set_page_config(page_title="BeanOps · Cierre de caja", page_icon="☕", layout="centered")
 ss = st.session_state
@@ -387,6 +389,8 @@ with st.container(border=True):
 # ------------------------------------------------------ 7. investigation ---
 result: InvestigationResult | None = None
 simulated_shown = False
+method: str | None = None
+approved: set[int] | None = None
 with st.container(border=True):
     st.subheader("7 · Investigación de la diferencia")
     st.caption("Anote cualquier cosa que pueda explicar la diferencia. Si conoce el monto, escríbalo en Monto.")
@@ -413,11 +417,14 @@ with st.container(border=True):
     else:
         key = hashlib.sha256((MODEL + str(EFFORT) + build_user_message(recon, evidence)).encode()).hexdigest()
         store = ss.investigations
+        mode = st.radio("Modo de investigación", INV_MODES, key="inv_mode", horizontal=True,
+                        help="La llamada única es la opción probada. El agente consulta herramientas paso a paso.")
+        agent_mode = mode == INV_MODES[1]
         c1, c2 = st.columns(2)
-        if ss.simulated is not None and c1.button("Probar con respuesta simulada (sin IA)"):
+        if ss.simulated is not None and not agent_mode and c1.button("Probar con respuesta simulada (sin IA)"):
             store["sim-" + key] = validate_hypotheses(ss.simulated, recon, evidence)
-        label = "Investigar con IA (1 llamada de pago)" if IS_PAID else "Investigar con IA local (sin costo)"
-        if c2.button(label, type="primary", disabled=key in store, help=f"Modelo: {MODEL}"):
+
+        def run_single():
             try:
                 with st.spinner("Consultando al modelo… (un modelo local tarda unos segundos)"):
                     store[key] = investigate(make_provider(MODEL), recon, evidence, EFFORT)
@@ -426,10 +433,60 @@ with st.container(border=True):
             except Exception as exc:  # network, auth: report, never guess
                 hint = "Revise ANTHROPIC_API_KEY en .env." if INFO.provider == "anthropic" else "¿Está abierta la app de Ollama?"
                 st.error(f"No se pudo consultar el modelo ({type(exc).__name__}). {hint}")
-        if key in store:
-            result = store[key]
-        elif "sim-" + key in store:
-            result, simulated_shown = store["sim-" + key], True
+
+        if not agent_mode:
+            label = "Investigar con IA (1 llamada de pago)" if IS_PAID else "Investigar con IA local (sin costo)"
+            if c2.button(label, type="primary", disabled=key in store, help=f"Modelo: {MODEL}"):
+                run_single()
+            if key in store:
+                result, method = store[key], "una llamada"
+            elif "sim-" + key in store:
+                result, simulated_shown = store["sim-" + key], True
+        elif INFO.provider != "ollama":
+            st.caption("El agente experimental solo funciona con el modelo local (Ollama), sin costo.")
+        else:
+            akey = "agent-" + key
+            if c2.button("Investigar con agente local (sin costo)", type="primary", disabled=akey in store):
+                ctx = build_context(recon, evidence, rev, {e["id"]: e.get("source") for e in ss.expenses})
+                with st.spinner(f"El agente está investigando (máximo {MAX_STEPS} pasos)…"):
+                    store[akey] = run_agent(make_provider(MODEL), ctx)
+            run = store.get(akey)
+            if run is not None:
+                if run.failed:
+                    st.error(f"El agente no terminó ({run.failure_reason}). No se registró ninguna conclusión del agente.")
+                    if st.button("Usar la investigación de una llamada como respaldo", disabled=key in store):
+                        run_single()
+                    if key in store:
+                        result, method = store[key], "una llamada (respaldo tras falla del agente)"
+                else:
+                    result, method = run.result, "agente local (experimental)"
+                    if run.status == "abstained":
+                        st.info(f"El agente se abstuvo: {run.abstain_reason or 'evidencia insuficiente'}")
+                st.caption(f"{len(run.steps)} pasos · {run.latency_s:.1f} s · herramientas: "
+                           + ", ".join(f"{k} ×{v}" for k, v in run.tool_counts().items()))
+                with st.expander("Traza de ejecución (llamadas reales a herramientas)"):
+                    st.caption("Solo lo que el modelo pidió y lo que el código devolvió. No se muestra 'razonamiento'.")
+                    for s_ in run.steps:
+                        tag = f" · {s_.note}" if s_.note else ""
+                        st.markdown(f"**#{s_.n} {s_.action or '(respuesta inválida)'}**{tag} · {s_.latency_s:.1f} s")
+                        if s_.args:
+                            st.json(s_.args, expanded=False)
+                        if s_.result is not None:
+                            st.json(s_.result, expanded=False)
+                if run.questions:
+                    st.markdown("**Preguntas del agente para usted** · su respuesta se agrega como nota; "
+                                "después puede volver a investigar")
+                    for i, q in enumerate(run.questions):
+                        st.text(f"❓ {q}")
+                        ans = st.text_input("Respuesta", key=f"ans_{akey[:12]}_{i}", label_visibility="collapsed",
+                                            placeholder="Escriba la respuesta (incluya el monto si lo sabe)")
+                        if st.button("Agregar como nota", key=f"ansb_{akey[:12]}_{i}", disabled=not ans.strip()):
+                            current = rows(notes_df)
+                            nums = [int(n["id"][1:]) for n in current if str(n.get("id", ""))[1:].isdigit()]
+                            current.append({"id": f"N{max(nums, default=0) + 1}",
+                                            "text": f"Respuesta a «{q}»: {ans.strip()}"})
+                            ss.notes, ss.notes_ver = current, ss.notes_ver + 1
+                            st.rerun()
 
         if result is not None:
             if simulated_shown:
@@ -443,11 +500,15 @@ with st.container(border=True):
             c1, c2 = st.columns(2)
             c1.metric("Posiblemente explicado", mxn(result.explained))
             c2.metric("Sin explicar", mxn(result.unresolved))
-            st.markdown(f"**✅ Aceptadas ({len(result.accepted)})** · cumplen las reglas; el encargado verifica")
-            for a in result.accepted:
+            st.markdown(f"**✅ Aceptadas ({len(result.accepted)})** · cumplen las reglas; apruebe solo las que verificó")
+            rkey = hashlib.sha256(json.dumps(result.to_dict(), sort_keys=True).encode()).hexdigest()[:10]
+            approved = set()
+            for i, a in enumerate(result.accepted):
                 h = a.hypothesis
                 st.markdown(f"- **{h.label}** · {mxn(h.amount)} · evidencia {', '.join(h.evidence_ids)}")
                 st.text(h.explanation)  # model text is never rendered as markdown
+                if st.checkbox("Apruebo esta explicación", key=f"ap_{rkey}_{i}"):
+                    approved.add(i)
             st.markdown(f"**❌ Rechazadas ({len(result.rejected)})** · no cumplen las reglas")
             for a in result.rejected:
                 h = a.hypothesis
@@ -470,7 +531,8 @@ with st.container(border=True):
                    f"faltan {mxn(recon.float_shortfall)}. El sobre queda vacío; avise al dueño.")
     info = ShiftInfo(fecha=ss.fecha.strftime("%d/%m/%Y"), turno=ss.turno, responsable=ss.responsable,
                      counts=tuple(counts), receipts={e["id"]: e.get("receipt_ref") for e in ss.expenses},
-                     simulated=simulated_shown)
+                     simulated=simulated_shown, method=method,
+                     approved=frozenset(approved) if approved is not None else None)
     report_text = build_report(recon, info, rev, result)
     st.markdown("**Reporte para WhatsApp** · toque el ícono de copiar en la esquina del recuadro")
     st.code(report_text, language=None, wrap_lines=True)
@@ -481,7 +543,10 @@ with st.container(border=True):
         "resultado": {"expected_cash": str(recon.expected_cash), "variance": str(recon.variance),
                       "status": recon.status.value, "float_retained": str(recon.float_retained),
                       "envelope": str(recon.envelope_amount), "float_shortfall": str(recon.float_shortfall)},
-        "investigacion": result.to_dict() if result else None, "simulada": simulated_shown,
+        "investigacion": result.to_dict() if result else None, "simulada": simulated_shown, "metodo": method,
+        "aprobadas": sorted(approved) if approved is not None else None,
+        "agente": (ss.investigations.get("agent-" + key).to_dict()
+                   if recon.status is not Status.BALANCED and ss.investigations.get("agent-" + key) else None),
     }
     c1, c2 = st.columns(2)
     c1.download_button("Descargar reporte (.txt)", report_text, file_name=f"cierre_{ss.fecha:%Y%m%d}.txt",

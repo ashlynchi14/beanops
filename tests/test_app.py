@@ -123,3 +123,70 @@ def test_denomination_calculator_total():
     at.number_input(key="d_b200").set_value(3).run()
     at.number_input(key="d_m050").set_value(3).run()
     assert metric(at, "Total contado") == "$601.50 MXN"
+
+
+# ------------------------------------------------------------------ agent mode (fake model, no Ollama)
+
+class FakeModel:
+    """Single-call requests: proposes the milk. Agent turns: scripted by `mode`."""
+    name, model = "fake", "qwen2.5:7b"
+
+    def __init__(self, mode):
+        self.mode = mode
+
+    def complete(self, req):
+        from providers import Completion
+        expl = {"evidence_ids": ["N1"], "category": "unrecorded_cash_expense", "amount": "185.00", "explanation": "leche"}
+        if "action" not in req.schema["properties"]:
+            return Completion(json.dumps({"hypotheses": [expl]}), "end", 1, 1, "fake", self.model, {})
+        if self.mode == "broken":
+            text = "no es json"
+        elif not req.history:
+            text = json.dumps({"action": "search_shift_notes", "query": "leche"} if self.mode == "good" else
+                              {"action": "request_clarification", "question": "¿Cuánto costó el hielo?"})
+        elif self.mode == "good":
+            text = json.dumps({"action": "finalize_investigation", "explanations": [expl]})
+        else:
+            text = json.dumps({"action": "finalize_investigation", "explanations": [], "abstain_reason": "falta info"})
+        return Completion(text, "end", 1, 1, "fake", self.model, {})
+
+
+def agent_app(monkeypatch, mode):
+    import providers
+    monkeypatch.setattr(providers, "make_provider", lambda model, **kw: FakeModel(mode))
+    at = load(app(), "Caso de prueba · case-02-unrecorded-milk")
+    at.radio(key="inv_mode").set_value("Agente (experimental)").run()
+    return click(at, "agente local")
+
+
+def test_agent_mode_trace_and_human_approval(monkeypatch):
+    at = agent_app(monkeypatch, "good")
+    ok(at)
+    assert any("Traza de ejecución" in e.label for e in at.expander)
+    assert any("search_shift_notes" in m.value for m in at.markdown)
+    assert metric(at, "Sin explicar") == "$0.00 MXN"
+    assert "⏳ sin aprobar" in at.code[0].value and "agente local" in at.code[0].value
+    next(c for c in at.checkbox if c.label == "Apruebo esta explicación").check().run()
+    assert "✔ aprobada" in at.code[0].value and "Aprobado por el encargado: $185.00" in at.code[0].value
+
+
+def test_agent_clarification_becomes_a_note(monkeypatch):
+    at = agent_app(monkeypatch, "clarify")
+    ok(at)
+    assert any("se abstuvo" in i.value for i in at.info)
+    assert any("¿Cuánto costó el hielo?" in t.value for t in at.text)
+    box = next(t for t in at.text_input if t.key.startswith("ans_"))
+    box.set_value("Fueron $80 de hielo").run()
+    click(at, "Agregar como nota")
+    ok(at)
+    notes = at.session_state["notes"]
+    assert notes[-1]["text"] == "Respuesta a «¿Cuánto costó el hielo?»: Fueron $80 de hielo"
+    assert notes[-1]["id"] == "N2"
+
+
+def test_agent_failure_offers_single_call_fallback(monkeypatch):
+    at = agent_app(monkeypatch, "broken")
+    assert any("no terminó (invalid_output)" in e.value for e in at.error)
+    click(at, "respaldo")
+    assert metric(at, "Sin explicar") == "$0.00 MXN"
+    assert "respaldo tras falla del agente" in at.code[0].value

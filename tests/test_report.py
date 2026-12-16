@@ -57,3 +57,16 @@ def test_simulated_results_labelled():
     res = validate_hypotheses([], r, ())
     text = build_report(r, ShiftInfo("16/12/2026", "Tarde", "", simulated=True), result=res)
     assert "SIMULACIÓN" in text and "(sin nombre)" in text
+
+
+def test_approvals_marked_and_totalled():
+    r = recon()
+    ev = parse_evidence([{"id": "N1", "text": "Di $50 de cambio de más", "amount": "50", "method": "efectivo"},
+                         {"id": "N2", "text": "Pagué $30 de hielo", "amount": "30", "method": "efectivo"}], r)
+    res = validate_hypotheses([
+        {"evidence_ids": ["N1"], "category": "excess_change_given", "amount": "50.00", "explanation": "x"},
+        {"evidence_ids": ["N2"], "category": "unrecorded_cash_expense", "amount": "30.00", "explanation": "x"}], r, ev)
+    info = ShiftInfo("16/12/2026", "Tarde", "Ana", approved=frozenset({0}), method="agente local (experimental)")
+    text = build_report(r, info, result=res)
+    assert "$50.00 (evidencia N1) ✔ aprobada" in text and "$30.00 (evidencia N2) ⏳ sin aprobar" in text
+    assert "Aprobado por el encargado: $50.00 de $80.00" in text and "agente local" in text
