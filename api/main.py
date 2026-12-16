@@ -302,4 +302,6 @@ if WEB.exists():
 
     @app.get("/{path:path}", include_in_schema=False)
     def spa(path: str) -> FileResponse:
+        if path.startswith("api/"):
+            raise HTTPException(404, "not found")  # unknown API paths never fall through to the page
         return FileResponse(WEB / "index.html")

@@ -140,6 +140,32 @@ These are printed, synthetic receipts; real thermal-paper photos (creased, faded
 - **It found the evidence** (94% gold-evidence coverage) but often abstained instead of proposing it, or gave up after one rejected draft.
 - **Decision:** by the rule fixed before the run, **the single call stays the default**. The details are in `ANALYSIS.md`.
 
+## Web app (Laboratory) — local, experimental
+
+A React front end over a thin FastAPI layer (`api/main.py`). It reuses the same engine, validator and agent. The Streamlit app (`app.py`) is unchanged and stays the working fallback for the full closeout.
+
+```bash
+cd web && npm install && npm run build && cd ..                    # once (and after frontend changes)
+.venv/bin/uvicorn api.main:app --host 127.0.0.1 --port 8000         # open http://127.0.0.1:8000
+# frontend development with hot reload: (cd web && npm run dev) → http://127.0.0.1:5173
+```
+
+**Laboratory**
+- Start from a synthetic shift (`lab.py`: a clean balanced shift, the demo shift or a development case). Held-out sets cannot be loaded.
+- Add perturbations:
+  - **causes:** hidden expense, missing Clip charge, count error;
+  - **traps:** duplicate receipt, contradictory note, withdrawal returned, misleading instruction.
+- Each perturbation is deterministic and states how it changes the reference answer.
+- Run the single call and the agent on the identical scenario with local Qwen.
+- The page shows:
+  - the **live** steps of the agent as they happen (`on_step`), on a time axis next to the single call;
+  - how each method's accepted explanations fill the gap;
+  - which evidence each method retrieved and cited;
+  - the rejections by the validator;
+  - the full tool trace.
+- Every block is marked **live** (run now), **synthetic** (scenario) or **historical** (saved benchmark, read-only from `reports/`).
+- Lab runs are saved to `workspace/lab/runs/` (gitignored). They are experiments, not evaluation.
+
 ## Evaluation
 
 ```bash
