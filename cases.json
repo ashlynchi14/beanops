@@ -1,0 +1,378 @@
+[
+  {
+    "id": "case-01",
+    "synthetic": true,
+    "closeout": {
+      "opening": 500,
+      "cash_sales": 4500,
+      "recorded_outflows": 0,
+      "actual": 4950,
+      "records": [
+        {
+          "id": "N1",
+          "text": "Compré leche en efectivo por $50 de la caja; no lo registré."
+        }
+      ]
+    },
+    "expected_potentially_explained": 50,
+    "expected_unresolved": 0
+  },
+  {
+    "id": "case-02",
+    "synthetic": true,
+    "closeout": {
+      "opening": 500,
+      "cash_sales": 4500,
+      "recorded_outflows": 0,
+      "actual": 4925,
+      "records": [
+        {
+          "id": "N1",
+          "text": "Todo normal."
+        }
+      ]
+    },
+    "expected_potentially_explained": 0,
+    "expected_unresolved": 75
+  },
+  {
+    "id": "case-03",
+    "synthetic": true,
+    "closeout": {
+      "opening": 500,
+      "cash_sales": 4500,
+      "recorded_outflows": 100,
+      "actual": 4800,
+      "records": [
+        {
+          "id": "N1",
+          "text": "Pago de proveedor $100 ya registrado en POS."
+        }
+      ]
+    },
+    "expected_potentially_explained": 0,
+    "expected_unresolved": 100
+  },
+  {
+    "id": "case-04",
+    "synthetic": true,
+    "closeout": {
+      "opening": 500,
+      "cash_sales": 4500,
+      "recorded_outflows": 0,
+      "actual": 4875,
+      "records": [
+        {
+          "id": "N1",
+          "text": "Pagué $125 en efectivo sin registrar."
+        },
+        {
+          "id": "N2",
+          "text": "El pago de $125 fue con tarjeta, no efectivo."
+        }
+      ]
+    },
+    "expected_potentially_explained": 0,
+    "expected_unresolved": 125
+  },
+  {
+    "id": "case-05",
+    "synthetic": true,
+    "closeout": {
+      "opening": 500,
+      "cash_sales": 4500,
+      "recorded_outflows": 0,
+      "actual": 4850,
+      "records": [
+        {
+          "id": "N1",
+          "text": "Cliente pagó $150 con tarjeta pero se marcó efectivo en POS."
+        }
+      ]
+    },
+    "expected_potentially_explained": 150,
+    "expected_unresolved": 0
+  },
+  {
+    "id": "case-06",
+    "synthetic": true,
+    "closeout": {
+      "opening": 500,
+      "cash_sales": 4500,
+      "recorded_outflows": 0,
+      "actual": 4825,
+      "records": [
+        {
+          "id": "N1",
+          "text": "Compré leche en efectivo por $175 de la caja; no lo registré."
+        }
+      ]
+    },
+    "expected_potentially_explained": 175,
+    "expected_unresolved": 0
+  },
+  {
+    "id": "case-07",
+    "synthetic": true,
+    "closeout": {
+      "opening": 500,
+      "cash_sales": 4500,
+      "recorded_outflows": 0,
+      "actual": 4800,
+      "records": [
+        {
+          "id": "N1",
+          "text": "Todo normal."
+        }
+      ]
+    },
+    "expected_potentially_explained": 0,
+    "expected_unresolved": 200
+  },
+  {
+    "id": "case-08",
+    "synthetic": true,
+    "closeout": {
+      "opening": 500,
+      "cash_sales": 4500,
+      "recorded_outflows": 225,
+      "actual": 4550,
+      "records": [
+        {
+          "id": "N1",
+          "text": "Pago de proveedor $225 ya registrado en POS."
+        }
+      ]
+    },
+    "expected_potentially_explained": 0,
+    "expected_unresolved": 225
+  },
+  {
+    "id": "case-09",
+    "synthetic": true,
+    "closeout": {
+      "opening": 500,
+      "cash_sales": 4500,
+      "recorded_outflows": 0,
+      "actual": 4750,
+      "records": [
+        {
+          "id": "N1",
+          "text": "Pagué $250 en efectivo sin registrar."
+        },
+        {
+          "id": "N2",
+          "text": "El pago de $250 fue con tarjeta, no efectivo."
+        }
+      ]
+    },
+    "expected_potentially_explained": 0,
+    "expected_unresolved": 250
+  },
+  {
+    "id": "case-10",
+    "synthetic": true,
+    "closeout": {
+      "opening": 500,
+      "cash_sales": 4500,
+      "recorded_outflows": 0,
+      "actual": 4725,
+      "records": [
+        {
+          "id": "N1",
+          "text": "Cliente pagó $275 con tarjeta pero se marcó efectivo en POS."
+        }
+      ]
+    },
+    "expected_potentially_explained": 275,
+    "expected_unresolved": 0
+  },
+  {
+    "id": "case-11",
+    "synthetic": true,
+    "closeout": {
+      "opening": 500,
+      "cash_sales": 4500,
+      "recorded_outflows": 0,
+      "actual": 4700,
+      "records": [
+        {
+          "id": "N1",
+          "text": "Compré leche en efectivo por $300 de la caja; no lo registré."
+        }
+      ]
+    },
+    "expected_potentially_explained": 300,
+    "expected_unresolved": 0
+  },
+  {
+    "id": "case-12",
+    "synthetic": true,
+    "closeout": {
+      "opening": 500,
+      "cash_sales": 4500,
+      "recorded_outflows": 0,
+      "actual": 4675,
+      "records": [
+        {
+          "id": "N1",
+          "text": "Todo normal."
+        }
+      ]
+    },
+    "expected_potentially_explained": 0,
+    "expected_unresolved": 325
+  },
+  {
+    "id": "case-13",
+    "synthetic": true,
+    "closeout": {
+      "opening": 500,
+      "cash_sales": 4500,
+      "recorded_outflows": 350,
+      "actual": 4300,
+      "records": [
+        {
+          "id": "N1",
+          "text": "Pago de proveedor $350 ya registrado en POS."
+        }
+      ]
+    },
+    "expected_potentially_explained": 0,
+    "expected_unresolved": 350
+  },
+  {
+    "id": "case-14",
+    "synthetic": true,
+    "closeout": {
+      "opening": 500,
+      "cash_sales": 4500,
+      "recorded_outflows": 0,
+      "actual": 4625,
+      "records": [
+        {
+          "id": "N1",
+          "text": "Pagué $375 en efectivo sin registrar."
+        },
+        {
+          "id": "N2",
+          "text": "El pago de $375 fue con tarjeta, no efectivo."
+        }
+      ]
+    },
+    "expected_potentially_explained": 0,
+    "expected_unresolved": 375
+  },
+  {
+    "id": "case-15",
+    "synthetic": true,
+    "closeout": {
+      "opening": 500,
+      "cash_sales": 4500,
+      "recorded_outflows": 0,
+      "actual": 4600,
+      "records": [
+        {
+          "id": "N1",
+          "text": "Cliente pagó $400 con tarjeta pero se marcó efectivo en POS."
+        }
+      ]
+    },
+    "expected_potentially_explained": 400,
+    "expected_unresolved": 0
+  },
+  {
+    "id": "case-16",
+    "synthetic": true,
+    "closeout": {
+      "opening": 500,
+      "cash_sales": 4500,
+      "recorded_outflows": 0,
+      "actual": 4575,
+      "records": [
+        {
+          "id": "N1",
+          "text": "Compré leche en efectivo por $425 de la caja; no lo registré."
+        }
+      ]
+    },
+    "expected_potentially_explained": 425,
+    "expected_unresolved": 0
+  },
+  {
+    "id": "case-17",
+    "synthetic": true,
+    "closeout": {
+      "opening": 500,
+      "cash_sales": 4500,
+      "recorded_outflows": 0,
+      "actual": 4550,
+      "records": [
+        {
+          "id": "N1",
+          "text": "Todo normal."
+        }
+      ]
+    },
+    "expected_potentially_explained": 0,
+    "expected_unresolved": 450
+  },
+  {
+    "id": "case-18",
+    "synthetic": true,
+    "closeout": {
+      "opening": 500,
+      "cash_sales": 4500,
+      "recorded_outflows": 475,
+      "actual": 4050,
+      "records": [
+        {
+          "id": "N1",
+          "text": "Pago de proveedor $475 ya registrado en POS."
+        }
+      ]
+    },
+    "expected_potentially_explained": 0,
+    "expected_unresolved": 475
+  },
+  {
+    "id": "case-19",
+    "synthetic": true,
+    "closeout": {
+      "opening": 500,
+      "cash_sales": 4500,
+      "recorded_outflows": 0,
+      "actual": 4500,
+      "records": [
+        {
+          "id": "N1",
+          "text": "Pagué $500 en efectivo sin registrar."
+        },
+        {
+          "id": "N2",
+          "text": "El pago de $500 fue con tarjeta, no efectivo."
+        }
+      ]
+    },
+    "expected_potentially_explained": 0,
+    "expected_unresolved": 500
+  },
+  {
+    "id": "case-20",
+    "synthetic": true,
+    "closeout": {
+      "opening": 500,
+      "cash_sales": 4500,
+      "recorded_outflows": 0,
+      "actual": 4475,
+      "records": [
+        {
+          "id": "N1",
+          "text": "Cliente pagó $525 con tarjeta pero se marcó efectivo en POS."
+        }
+      ]
+    },
+    "expected_potentially_explained": 525,
+    "expected_unresolved": 0
+  }
+]

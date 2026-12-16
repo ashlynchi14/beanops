@@ -1,0 +1,32 @@
+# Secrets and credentials: never commit these
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials*.json
+secrets*.toml
+.streamlit/secrets.toml
+
+# Real business data: only synthetic fixtures belong in git
+data/
+real_data/
+receipts/
+exports/
+investigation*.json
+
+# Python environment and caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
