@@ -98,3 +98,13 @@ def test_factory_rejects_unknown():
     from models import UnknownModelError
     with pytest.raises(UnknownModelError):
         make_provider("gemini-who-knows")
+
+
+def test_history_is_sent_between_system_and_user():
+    post, calls = fake_post({"message": {"content": "{}"}, "done_reason": "stop"})
+    hist = ({"role": "user", "content": "u1"}, {"role": "assistant", "content": "a1"})
+    OllamaProvider("qwen2.5:7b", post=post).complete(LLMRequest("SYS", "u2", {}, 10, history=hist))
+    assert [m["content"] for m in calls[0][1]["messages"]] == ["SYS", "u1", "a1", "u2"]
+    fake = FakeAnthropic()
+    AnthropicProvider("claude-haiku-5-5", client=fake).complete(LLMRequest("SYS", "u2", {}, 10, "low", hist))
+    assert [m["content"] for m in fake.calls[0]["messages"]] == ["u1", "a1", "u2"]

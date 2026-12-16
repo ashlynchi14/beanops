@@ -242,6 +242,7 @@ class Rejection(str, Enum):
     INCONSISTENT_EVIDENCE = "inconsistent_evidence"
     EVIDENCE_REUSED = "evidence_reused"
     REVERSED = "reversed"
+    NOT_RETRIEVED = "not_retrieved"  # agent only: cites evidence no tool returned in that run
     COMBINED_EXCEEDS = "combined_exceeds_discrepancy"
 
 

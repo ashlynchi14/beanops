@@ -30,6 +30,9 @@ class LLMRequest:
     schema: dict
     max_tokens: int = 8000
     effort: str | None = None  # Anthropic only; other providers ignore it
+    # Earlier turns, oldest first: ({"role": "user"|"assistant", "content": str}, ...).
+    # Empty for the single-call investigation; used by the agent loop.
+    history: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -80,7 +83,7 @@ class OllamaProvider:
             "stream": False,
             "format": request.schema,
             "options": options,
-            "messages": [{"role": "system", "content": request.system},
+            "messages": [{"role": "system", "content": request.system}, *request.history,
                          {"role": "user", "content": request.user}],
         }
         data = self._post(f"{self.base_url}/api/chat", body, self.timeout_s)
@@ -125,7 +128,7 @@ class AnthropicProvider:
             model=self.model,
             max_tokens=request.max_tokens,
             system=request.system,
-            messages=[{"role": "user", "content": request.user}],
+            messages=[*request.history, {"role": "user", "content": request.user}],
             output_config={"effort": effort, "format": {"type": "json_schema", "schema": request.schema}},
         )
         text = next((b.text for b in response.content if getattr(b, "type", None) == "text"), None)
