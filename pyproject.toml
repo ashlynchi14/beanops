@@ -1,0 +1,10 @@
+[project]
+name = "beanops"
+version = "0.2.0"
+description = "Cash reconciliation and discrepancy investigation for a café closing shift (synthetic demo)."
+requires-python = ">=3.10"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "-ra"
