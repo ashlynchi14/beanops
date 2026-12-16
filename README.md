@@ -73,7 +73,7 @@ streamlit run app.py
 - `requirements-dev.txt` adds pytest.
 - `requirements.lock.txt` records the exact full environment the tests passed on.
 
-Default model: `claude-opus-5-5`. Override it with `ANTHROPIC_MODEL` in `.env`.
+Default model: `claude-haiku-5-5`, chosen provisionally for cost until the evaluation is done. The registry in `models.py` lists the supported models with prices verified against the [official pricing page](https://platform.claude.com/docs/en/about-claude/pricing) on 2026-12-15. Pick a model and effort in the app sidebar, or set `ANTHROPIC_MODEL` in `.env`. There is no automatic fallback to another model, so every result is attributable to the model named.
 
 ## Using the app
 
@@ -81,6 +81,42 @@ Default model: `claude-opus-5-5`. Override it with `ANTHROPIC_MODEL` in `.env`.
 2. Review the result: expected cash, the faltante/sobrante, the float to keep and the envelope amount.
 3. Use **"Probar con respuesta simulada (sin costo)"** to run a fixture's hand-written proposals through the real validator, at no cost.
 4. Use **"Investigar con IA (1 llamada de pago)"** to make one real API call. **This costs money.**
+
+## Evaluation
+
+```bash
+python -m evals.runner --models claude-haiku-5-5            # DRY RUN: cost estimate only, no calls
+python -m evals.runner --models claude-haiku-5-5 --live --max-cost-usd 2   # paid run
+```
+
+**Datasets:**
+- `datasets/dev.json` holds the development fixtures. The app and the unit tests use them, and rules can be tuned against them.
+- `datasets/heldout.json` holds 17 held-out cases: informal Spanish notes, ambiguous evidence, multiple causes, contradictions, a duplicate expense, prompt injection and unexplained shortages. Each case's `gold` answer is what a careful manager would conclude, written without reference to the validator's rules. Only an integrity test loads this file, and it never compares the validator with the gold answers.
+
+**Conditions** (each case is run under each condition):
+
+| Condition | What it is |
+|---|---|
+| `pipeline_raw` | The BeanOps prompt's proposals *before* deterministic validation |
+| `pipeline_validated` | The same proposals from the same call, *after* validation |
+| `baseline` | A single prompt in which the model does the arithmetic and the explanations itself, with no validation. It's a reasonable prompt, not a deliberately weak one |
+
+**Metrics:**
+- exact case accuracy
+- cause precision and recall, where a match needs the right category, amount and evidence
+- category recall
+- amount and evidence accuracy, given the category is right
+- explained-amount accuracy
+- false and unsupported explanations
+- correct abstention and over-abstention
+- variance accuracy (baseline only)
+- latency, input and output tokens, and cost per condition
+
+**Safeguards:**
+- **Dry run by default.** `--live` is required to make any calls.
+- **Hard budget.** A call is sent only if what's already spent plus that call's *worst case* (every `max_tokens` used) fits under `--max-cost-usd`. Truncated or refused replies are still costed.
+- **Gold isolation.** Requests are built only from `closeout` and `evidence`, and every request is checked for leaked case IDs, descriptions or gold rationale before it's sent.
+- **Results** go to `eval_results/<timestamp>/` (`records.jsonl`, `summary.json`, `summary.md`). That folder is git-ignored; commit chosen reports deliberately.
 
 ## Tests
 
@@ -94,12 +130,17 @@ pytest            # no network, no API calls
 | `tests/test_investigate.py` | Amount extraction, each rejection rule, order independence, malformed model output, the model-call plumbing with a fake client |
 | `tests/test_fixtures.py` | All 18 cases in `cases.json` through the real imported logic |
 | `tests/test_app.py` | Headless render of the real Streamlit page for every case, plus the simulated investigation |
+| `tests/test_models.py` | Registry lookup and hand-computed cost arithmetic |
+| `tests/test_eval.py` | Scoring rules; the runner with a mocked client: before/after validation, budget cap, leak check, error and truncation costing, dry run |
+| `tests/test_heldout_integrity.py` | Held-out cases are well-formed and don't overlap the dev set (it doesn't score the validator) |
 
-`cases.json` holds **synthetic** closeouts. Their `simulated_model_output` was written by hand to exercise the validator. It is **not** output from a real model run, and passing these tests says nothing about model quality.
+`datasets/dev.json` holds **synthetic** closeouts. Their `simulated_model_output` was written by hand to exercise the validator. It is **not** output from a real model run, and passing these tests says nothing about model quality.
 
 ## Known limitations
 
-- **No live model evaluation yet.** The prompt and the model's actual behavior haven't been measured; that needs a paid eval run.
+- **No live model evaluation yet.** The evaluation infrastructure has only been tested with mocked responses.
+- **The held-out set is small (17 cases) and was written by the same team that wrote the rules.** It isn't independent, and real anonymised closeouts would make a stronger test set.
+- **Runs aren't deterministic.** Current models don't accept `temperature`, so repeated runs can differ; a single run gives an estimate, not a precise rate.
 - **Contradiction detection is a heuristic:** same amount plus different payment method. Two unrelated events with the same amount and different methods get flagged, which is deliberately conservative and leaves the manager to resolve it. Contradictions without a typed payment method aren't detected.
 - **Amount extraction from free text is regex-based** (`$185`, `$1,250.50`, `185 pesos`, `185 MXN`). Amounts written out in words ("ciento ochenta") aren't recognized.
 - **Not modelled yet:** denomination-level cash counts, card tips, refunds, receipt images, Clip/POS imports, the WhatsApp report, and history across shifts.
