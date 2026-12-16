@@ -114,6 +114,32 @@ Measured on **synthetic** receipt images (`scripts/make_sample_receipts.py`), ab
 
 These are printed, synthetic receipts; real thermal-paper photos (creased, faded, handwritten notas) haven't been tested. On non-macOS machines the app falls back to manual entry. A local vision model (`qwen2.5vl:7b` via Ollama, about 6 GB) was considered and deferred: slower, heavier on 16 GB RAM, and not needed for the confirm-first design.
 
+## Investigation agent (experimental, not the default)
+
+`agent.py` is a bounded, read-only alternative to the single call. The single call stays the default and the fallback.
+
+- **Why a code-driven loop instead of native tool calling:** before building, `qwen2.5:7b` was probed through Ollama's native `tools` API. It returned **empty messages** whenever the final call had nested arguments (1/6 scenarios finished, 24 of 45 turns empty). The same probe with one schema-constrained JSON action per turn had 0 invalid turns, so that's the design.
+- **Loop:** the model starts with the reconciliation only. Each turn it returns one JSON action; code runs the tool and sends back the real result. It ends with `finalize_investigation`, or at a limit: 8 steps, a 120 s budget, two repeated identical calls (after which only finalize is allowed), or two invalid replies in a row.
+- **Tools (read-only):** `search_shift_notes`, `compare_transactions`, `search_receipts`, `check_contradictions`, `calculate_remaining_gap` (the validator's verdict on a draft), `request_clarification` (shown to the employee afterwards) and `finalize_investigation`.
+- **Checks:** the final answer goes through the **same validator**, plus a provenance rule: it may only cite evidence that a tool returned in that run.
+- **Outcomes:** `finalized`, `abstained` (an explicit, valid answer) and `failed` (a limit was hit; nothing is concluded) are distinct. A failure can fall back to the single call; an abstention never does.
+- **Trace:** stores only actual actions and tool results, and no model "reasoning".
+
+**Result on the fresh held-out set v2** (24 cases, frozen before any run; `reports/2026-12-16_heldout_v2_agent/`):
+
+| | Single call (validated) | Agent alone (validated) |
+|---|---|---|
+| Cases fully correct | **20/24** | 14/24 |
+| Real causes found | **16/21** | 9/21 |
+| False explanations | 0 | 0 |
+| Correct abstentions | 6/6 | 6/6 |
+| Gave up although a cause existed | **4/18** | 9/18 |
+| Median latency per investigation | **7.3 s** | 18.6 s |
+
+- **The agent never failed:** 0 invalid replies and 0 limit failures, so the fallback never ran.
+- **It found the evidence** (94% gold-evidence coverage) but often abstained instead of proposing it, or gave up after one rejected draft.
+- **Decision:** by the rule fixed before the run, **the single call stays the default**. The details are in `ANALYSIS.md`.
+
 ## Evaluation
 
 ```bash
