@@ -4,5 +4,8 @@ anthropic==2.21.0
 pandas==3.1.2
 python-dotenv==1.2.4
 streamlit==1.68.0
+# Local web API for the React app (serves only on 127.0.0.1)
+fastapi==0.168.1
+uvicorn==0.57.0
 # On-device receipt OCR (Apple Vision). macOS only; elsewhere receipts fall back to manual entry.
 pyobjc-framework-Vision==13.1; sys_platform == "darwin"

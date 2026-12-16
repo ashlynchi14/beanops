@@ -33,3 +33,8 @@ htmlcov/
 
 # Evaluation outputs (commit selected reports deliberately)
 eval_results/
+
+# Local web app: Lab run history and frontend build/dependencies
+workspace/
+web/node_modules/
+web/dist/
