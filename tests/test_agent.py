@@ -176,3 +176,28 @@ def test_every_action_has_a_tool():
 def test_agent_reuses_single_call_rules_verbatim():
     from investigate import SYSTEM_PROMPT
     assert SYSTEM_PROMPT[SYSTEM_PROMPT.index("Rules:"):] in agent.AGENT_SYSTEM
+
+
+def _script():
+    return ({"action": "search_shift_notes", "query": "leche"},
+            {"action": "search_shift_notes", "query": "leche"},  # repeat
+            "not json",  # invalid output, then recovers
+            {"action": "finalize_investigation", "explanations": [EXPL]})
+
+
+def test_on_step_streams_exactly_the_recorded_steps_without_changing_the_run():
+    ticks = iter(range(1000))
+    clock = lambda: next(ticks) * 0.5  # deterministic clock so both runs can be compared field by field
+    plain = run_agent(Script(*_script()), ctx(), clock=clock)
+    ticks = iter(range(1000))
+    seen = []
+    observed = run_agent(Script(*_script()), ctx(), clock=clock, on_step=seen.append)
+    assert observed == plain  # identical AgentRun: the callback is observe-only
+    assert tuple(seen) == observed.steps  # every step, in order, the same objects that are stored
+    assert [s.note for s in seen] == [None, "repeat", "invalid_output", None]
+
+
+def test_on_step_is_not_called_when_no_model_turn_happens():
+    seen = []
+    run = run_agent(Script(), ctx(counted="4600.00"), on_step=seen.append)
+    assert run.status == "no_discrepancy" and seen == []

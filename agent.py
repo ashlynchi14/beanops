@@ -330,10 +330,21 @@ def run_tool(name: str, ctx: AgentContext, args: dict, seen: set[str], questions
 
 
 def run_agent(provider: Provider, ctx: AgentContext, max_steps: int = MAX_STEPS,
-              time_budget_s: float = TIME_BUDGET_S, clock: Callable[[], float] = time.monotonic) -> AgentRun:
-    """Run the bounded loop. Never raises for model or network problems: they end as status 'failed'."""
+              time_budget_s: float = TIME_BUDGET_S, clock: Callable[[], float] = time.monotonic,
+              on_step: Callable[[Step], None] | None = None) -> AgentRun:
+    """Run the bounded loop. Never raises for model or network problems: they end as status 'failed'.
+
+    on_step (optional) is called with each Step right after it is recorded: the same object that ends
+    up in AgentRun.steps, so a live view shows exactly the stored trace. It is observe-only: it cannot
+    change what the loop does next.
+    """
     start = clock()
     steps: list[Step] = []
+
+    def record(step: Step) -> None:
+        steps.append(step)
+        if on_step is not None:
+            on_step(step)
     history: list[dict] = []
     seen: set[str] = set()
     questions: list[str] = []
@@ -372,7 +383,7 @@ def run_agent(provider: Provider, ctx: AgentContext, max_steps: int = MAX_STEPS,
                 raise ValueError(name)
         except (ValueError, AttributeError):
             invalid_in_a_row += 1
-            steps.append(Step(n, None, {}, None, "invalid_output", dt, completion.input_tokens, completion.output_tokens))
+            record(Step(n, None, {}, None, "invalid_output", dt, completion.input_tokens, completion.output_tokens))
             if invalid_in_a_row >= 2:
                 return finish("failed", "invalid_output")
             user = "Your reply was not one valid JSON action. Reply with exactly one JSON action."
@@ -383,7 +394,7 @@ def run_agent(provider: Provider, ctx: AgentContext, max_steps: int = MAX_STEPS,
         if name == FINALIZE:
             raw = args.get("explanations") or []
             note = "forced_final" if force_final else None
-            steps.append(Step(n, name, args, None, note, dt, completion.input_tokens, completion.output_tokens))
+            record(Step(n, name, args, None, note, dt, completion.input_tokens, completion.output_tokens))
             result = validate_with_provenance(raw, ctx, seen)
             if not raw:
                 return finish("abstained", None, raw, str(args.get("abstain_reason") or "").strip() or None, result)
@@ -393,12 +404,12 @@ def run_agent(provider: Provider, ctx: AgentContext, max_steps: int = MAX_STEPS,
         if signature in calls_seen:
             repeats += 1
             result = {"repeated": True, "message": "You already made this exact call; the result has not changed."}
-            steps.append(Step(n, name, args, result, "repeat", dt, completion.input_tokens, completion.output_tokens))
+            record(Step(n, name, args, result, "repeat", dt, completion.input_tokens, completion.output_tokens))
         else:
             calls_seen.add(signature)
             result, revealed = run_tool(name, ctx, args, seen, questions)
             seen |= revealed
-            steps.append(Step(n, name, args, result, None, dt, completion.input_tokens, completion.output_tokens))
+            record(Step(n, name, args, result, None, dt, completion.input_tokens, completion.output_tokens))
         user = "RESULT " + json.dumps(result, ensure_ascii=False)
 
     return finish("failed", "max_steps")
