@@ -550,6 +550,15 @@ def build_request(recon: Reconciliation, evidence: tuple[Evidence, ...], model: 
 def call_structured(client: Any, request: dict) -> tuple[str, Any]:
     """Send one request; return (json_text, raw_response). Raises InvestigationError on unusable replies."""
     response = client.messages.create(**request)
+    return extract_text(response), response
+
+
+def extract_text(response: Any) -> str:
+    """Return the JSON text of a reply, or raise InvestigationError.
+
+    Separate from sending so callers (the evaluation runner) can still read
+    usage and cost from a response that turned out to be unusable.
+    """
     if response.stop_reason == "refusal":
         raise InvestigationError("El modelo rechazó la solicitud; no se registró ninguna conclusión.")
     if response.stop_reason == "max_tokens":
@@ -557,7 +566,7 @@ def call_structured(client: Any, request: dict) -> tuple[str, Any]:
     text = next((b.text for b in response.content if getattr(b, "type", None) == "text"), None)
     if text is None:
         raise InvestigationError("El modelo no devolvió texto.")
-    return text, response
+    return text
 
 
 def parse_model_text(text: str, key: str = "hypotheses") -> list:
