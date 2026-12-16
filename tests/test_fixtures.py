@@ -1,11 +1,8 @@
-"""Sanity checks for the synthetic fixtures in cases.json.
+"""Run every synthetic case in cases.json through the REAL business logic.
 
-These tests make no API calls. They check that each fixture is internally
-consistent: its expected answer adds up to the cash gap it describes.
-
-Limitation: app.py cannot be imported (importing it runs the Streamlit UI),
-so the reconciliation formula is duplicated here. Once the arithmetic is
-extracted into its own module, these tests should import it instead.
+Nothing here re-implements a formula: the test imports reconcile.py and
+investigate.py and compares their output with hand-computed expectations.
+'simulated_model_output' stands in for Claude so no API call is made.
 """
 import json
 from decimal import Decimal
@@ -13,41 +10,60 @@ from pathlib import Path
 
 import pytest
 
-CASES_PATH = Path(__file__).resolve().parent.parent / "cases.json"
-CASES = json.loads(CASES_PATH.read_text(encoding="utf-8"))
+from investigate import parse_evidence, validate_hypotheses
+from reconcile import reconcile_dict
 
-
-def d(value):
-    # Same conversion as app.py: go through str() so floats don't leak binary error.
-    return Decimal(str(value))
-
-
-def test_fixture_count():
-    assert len(CASES) == 20
+DATA = json.loads((Path(__file__).resolve().parent.parent / "cases.json").read_text(encoding="utf-8"))
+CASES = DATA["cases"]
+IDS = [c["id"] for c in CASES]
 
 
 def test_case_ids_unique():
-    ids = [c["id"] for c in CASES]
-    assert len(ids) == len(set(ids))
+    assert len(IDS) == len(set(IDS))
 
 
-@pytest.mark.parametrize("case", CASES, ids=[c["id"] for c in CASES])
-def test_expected_values_sum_to_gap(case):
-    co = case["closeout"]
-    expected_cash = d(co["opening"]) + d(co["cash_sales"]) - d(co["recorded_outflows"])
-    gap = expected_cash - d(co["actual"])  # positive = shortage
-    explained = d(case["expected_potentially_explained"])
-    unresolved = d(case["expected_unresolved"])
-    assert explained + unresolved == gap
+def test_fixtures_cover_required_scenarios():
+    statuses = {c["expected"]["status"] for c in CASES}
+    outcomes = {c["expected"]["outcome"] for c in CASES}
+    assert statuses == {"balanced", "shortage", "overage"}
+    assert outcomes == {"no_discrepancy", "unexplained", "partially_explained", "fully_explained"}
+    assert any(len(c["expected"]["accepted"]) > 1 for c in CASES), "need a multiple-cause case"
+    assert any(c["expected"]["float_shortfall"] != "0.00" for c in CASES), "need a float-shortfall case"
 
 
-@pytest.mark.parametrize("case", CASES, ids=[c["id"] for c in CASES])
-def test_expected_values_non_negative(case):
-    assert d(case["expected_potentially_explained"]) >= 0
-    assert d(case["expected_unresolved"]) >= 0
+@pytest.mark.parametrize("case", CASES, ids=IDS)
+def test_reconciliation(case):
+    r = reconcile_dict(case["closeout"])
+    exp = case["expected"]
+    assert r.cash_sales == Decimal(exp["cash_sales"])
+    assert r.expected_cash == Decimal(exp["expected_cash"])
+    assert r.variance == Decimal(exp["variance"])
+    assert r.status.value == exp["status"]
+    assert r.float_retained == Decimal(exp["float_retained"])
+    assert r.envelope_amount == Decimal(exp["envelope"])
+    assert r.float_shortfall == Decimal(exp["float_shortfall"])
 
 
-@pytest.mark.parametrize("case", CASES, ids=[c["id"] for c in CASES])
-def test_evidence_ids_unique_within_case(case):
-    ids = [r["id"] for r in case["closeout"]["records"]]
-    assert ids and len(ids) == len(set(ids))
+@pytest.mark.parametrize("case", CASES, ids=IDS)
+def test_investigation(case):
+    r = reconcile_dict(case["closeout"])
+    evidence = parse_evidence(case["evidence"], r)
+    proposals = case["simulated_model_output"]
+    res = validate_hypotheses(proposals, r, evidence)
+    exp = case["expected"]
+
+    assert res.outcome.value == exp["outcome"]
+    assert res.explained == Decimal(exp["explained"])
+    assert res.unresolved == Decimal(exp["unresolved"])
+    # Never forced to balance: explained + unresolved always equals the real gap.
+    assert res.explained + res.unresolved == r.discrepancy
+
+    accepted_idx = sorted(i for i, p in enumerate(proposals) if any(a.raw is p for a in res.accepted))
+    assert accepted_idx == exp["accepted"]
+
+    got_rejected = {
+        str(i): sorted(r.code.value for r in a.reasons)
+        for i, p in enumerate(proposals) for a in res.rejected if a.raw is p
+    }
+    want_rejected = {k: sorted(v) for k, v in exp["rejected"].items()}
+    assert got_rejected == want_rejected
