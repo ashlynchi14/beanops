@@ -128,7 +128,7 @@ pytest            # no network, no API calls
 |---|---|
 | `tests/test_reconcile.py` | Arithmetic with hand-worked expected values, float handling, insufficient float, every invalid-input class |
 | `tests/test_investigate.py` | Amount extraction, each rejection rule, order independence, malformed model output, the model-call plumbing with a fake client |
-| `tests/test_fixtures.py` | All 18 cases in `cases.json` through the real imported logic |
+| `tests/test_fixtures.py` | All 18 cases in `datasets/dev.json` through the real imported logic |
 | `tests/test_app.py` | Headless render of the real Streamlit page for every case, plus the simulated investigation |
 | `tests/test_models.py` | Registry lookup and hand-computed cost arithmetic |
 | `tests/test_eval.py` | Scoring rules; the runner with a mocked client: before/after validation, budget cap, leak check, error and truncation costing, dry run |
