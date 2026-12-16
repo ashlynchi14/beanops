@@ -73,7 +73,16 @@ streamlit run app.py
 - `requirements-dev.txt` adds pytest.
 - `requirements.lock.txt` records the exact full environment the tests passed on.
 
-Default model: `claude-haiku-5-5`, chosen provisionally for cost until the evaluation is done. The registry in `models.py` lists the supported models with prices verified against the [official pricing page](https://platform.claude.com/docs/en/about-claude/pricing) on 2026-12-15. Pick a model and effort in the app sidebar, or set `ANTHROPIC_MODEL` in `.env`. There is no automatic fallback to another model, so every result is attributable to the model named.
+### AI providers
+
+BeanOps talks to models through one small interface (`providers.py`): a system prompt, a user message and a JSON schema go in, and JSON text plus token usage come out. The financial logic, the validation rules, the prompt and the evaluation don't depend on which provider runs.
+
+| Model id | Provider | Cost | Notes |
+|---|---|---|---|
+| `qwen2.5:7b` (**default**) | Local, via [Ollama](https://ollama.com) | $0 | Runs on the Mac; `temperature=0` and a fixed seed make runs repeatable. Text only, no images. |
+| `claude-haiku-5-5`, `claude-sonnet-5-5`, `claude-opus-5-5` | Anthropic (optional) | Paid | Needs `ANTHROPIC_API_KEY`. Prices verified on 2026-12-15 against the [official pricing page](https://platform.claude.com/docs/en/about-claude/pricing). |
+
+Choose a model in the app sidebar, or set `BEANOPS_MODEL` in `.env`. Local setup: install Ollama, then run `ollama pull qwen2.5:7b`. There's no automatic fallback between models, so every result is attributable to the model named. Adding a provider means writing one class with a `complete()` method and adding a registry row in `models.py`.
 
 ## Using the app
 
@@ -85,8 +94,9 @@ Default model: `claude-haiku-5-5`, chosen provisionally for cost until the evalu
 ## Evaluation
 
 ```bash
-python -m evals.runner --models claude-haiku-5-5            # DRY RUN: cost estimate only, no calls
-python -m evals.runner --models claude-haiku-5-5 --live --max-cost-usd 2   # paid run
+python -m evals.runner --models qwen2.5:7b                  # DRY RUN: estimate only, no calls
+python -m evals.runner --models qwen2.5:7b --live           # local run, free
+python -m evals.runner --models claude-haiku-5-5 --live --max-cost-usd 2   # optional paid run, hard-capped
 ```
 
 **Datasets:**
@@ -138,7 +148,7 @@ pytest            # no network, no API calls
 
 ## Known limitations
 
-- **No live model evaluation yet.** The evaluation infrastructure has only been tested with mocked responses.
+- **No held-out evaluation yet.** A local probe on the *dev* cases only (qwen2.5:7b, 2026-12-16) returned schema-valid JSON for 14 of 14 calls, averaging about 5.6 s per call. It also showed one wrong category, one missed cause, and one false explanation that the validator let through: the validator can't detect a vague note such as "no recuerdo".
 - **The held-out set is small (17 cases) and was written by the same team that wrote the rules.** It isn't independent, and real anonymised closeouts would make a stronger test set.
 - **Runs aren't deterministic.** Current models don't accept `temperature`, so repeated runs can differ; a single run gives an estimate, not a precise rate.
 - **Contradiction detection is a heuristic:** same amount plus different payment method. Two unrelated events with the same amount and different methods get flagged, which is deliberately conservative and leaves the manager to resolve it. Contradictions without a typed payment method aren't detected.
