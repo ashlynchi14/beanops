@@ -19,16 +19,15 @@ float short   = next-day float − counted cash       (when there isn't enough t
 ## Architecture
 
 ```
-app.py          Streamlit UI (Spanish). Collects input, displays results. No business rules.
+app.py            Streamlit UI (Spanish, 8 guided steps). Collects input, displays results. No business rules.
   │
-  ├── reconcile.py    Pure, deterministic money logic (Decimal only). No AI, no UI.
-  │                   parse_closeout() → validate everything, report ALL errors
-  │                   reconcile()      → every derived figure
-  │
-  └── investigate.py  Evidence + AI investigation
-                      parse_evidence()       → validate staff notes
-                      request_hypotheses()   → ONE Claude call (structured JSON output)
-                      validate_hypotheses()  → deterministic accept/reject with reasons
+  ├── reconcile.py     Pure, deterministic money logic (Decimal only). No AI, no UI.
+  ├── cash_count.py    Denomination calculator → one counted-cash amount
+  ├── transactions.py  Tablet/Clip CSVs → totals + per-transaction review → structured evidence
+  ├── receipts.py      On-device OCR (Apple Vision) → amount SUGGESTION; the employee confirms
+  ├── investigate.py   Evidence rules + one model call + deterministic accept/reject with reasons
+  ├── providers.py     Interchangeable model providers (local Ollama default, Anthropic optional)
+  └── report.py        Standardized WhatsApp closeout text
 ```
 
 **Main principle: the model proposes, code decides.** Claude never computes a total, never changes the variance and never sets the final status. Its suggestions are untrusted input, checked the same way user input would be.
@@ -43,6 +42,7 @@ app.py          Streamlit UI (Spanish). Collects input, displays results. No bus
 | Evidence linked to an already-recorded expense is rejected | Prevents double counting |
 | An "unrecorded expense" equal to a recorded expense amount is rejected for manual review | Catches possible duplicate expenses |
 | Notes giving the same amount with different payment methods are contradictory, and neither is used | Doesn't pick a side when the evidence conflicts |
+| If another note says the same amount was returned, refunded, put back or corrected, a proposal for that amount is rejected (`reversed`) | A reversed mistake no longer explains the gap |
 | Each evidence note backs at most one explanation | Prevents counting the same note twice |
 | Cross-proposal conflicts reject **every** proposal involved | The result doesn't depend on the order the model listed things in |
 
@@ -84,12 +84,35 @@ BeanOps talks to models through one small interface (`providers.py`): a system p
 
 Choose a model in the app sidebar, or set `BEANOPS_MODEL` in `.env`. Local setup: install Ollama, then run `ollama pull qwen2.5:7b`. There's no automatic fallback between models, so every result is attributable to the model named. Adding a provider means writing one class with a `complete()` method and adding a registry row in `models.py`.
 
-## Using the app
+## Using the app (employee closeout)
 
-1. Choose an example closeout, upload JSON, or fill in a blank form.
-2. Review the result: expected cash, the faltante/sobrante, the float to keep and the envelope amount.
-3. Use **"Probar con respuesta simulada (sin costo)"** to run a fixture's hand-written proposals through the real validator, at no cost.
-4. Use **"Investigar con IA (1 llamada de pago)"** to make one real API call. **This costs money.**
+`streamlit run app.py`, then open it on the laptop or on a phone on the same Wi‑Fi (`--server.address 0.0.0.0`). For a full walk-through, load **"Demo: turno de la tarde (CSV + recibo)"** from the sidebar.
+
+| Step | What the employee does |
+|---|---|
+| 1 · Turno y fondo | Date, shift, name; opening float and next-shift float (both default $1,000) |
+| 2 · Ventas | Type the tablet and Clip totals, **or** import the two CSVs (format in `datasets/samples/README.md`) |
+| 3 · Gastos | Add each cash expense; an optional receipt photo is read on the device and **suggests** an amount. The expense is only added after the employee ticks "Confirmo que el monto es correcto" |
+| 4 · Conteo | Type the counted cash, or count bills and coins with the calculator |
+| 5 · Recuento | Only when there is a difference: a checklist and a second count; the report shows both counts |
+| 6 · Revisión | Each tablet sale against Clip: card sales with no approved charge, charges with no sale, transfers. Each mismatch becomes evidence `T1, T2…` |
+| 7 · Investigación | Notes, then the AI investigation: **accepted** (passed every rule), **rejected** (with reasons), and the **unresolved** amount left for the owner |
+| 8 · Entrega | How much to leave in the register and how much goes in the owner's envelope, plus the WhatsApp report (copy icon on the box) and .txt/.json downloads |
+
+"Probar con respuesta simulada (sin IA)" runs hand-written proposals through the real validator, for demos without a model. The AI button says whether the call is local and free or paid.
+
+### Receipt reading
+
+Receipts are read on the Mac with Apple's Vision framework (the engine behind Live Text) via `pyobjc-framework-Vision`. It's free, offline, and nothing leaves the machine. OCR **only suggests** an amount, using the `TOTAL` line, and suggests nothing when unsure. The amount used is always the one the employee confirms, and the app records whether it was read, corrected or typed by hand.
+
+Measured on **synthetic** receipt images (`scripts/make_sample_receipts.py`), about 0.1 s per image:
+
+| Set | Correct suggestion | No suggestion | **Wrong** suggestion |
+|---|---|---|---|
+| Tuning set (16 images: clean, tilted 4°, blurred, low-res) | 16/16 (9/16 before fixing tilt handling and "TOTAI") | 0 | 0 |
+| Fresh set made after tuning (30 images: tilted −3°/+6°, heavier blur, 0.4× scale, JPEG q30) | 29/30 | 0 | **1** (low-res: $100 instead of $122) |
+
+These are printed, synthetic receipts; real thermal-paper photos (creased, faded, handwritten notas) haven't been tested. On non-macOS machines the app falls back to manual entry. A local vision model (`qwen2.5vl:7b` via Ollama, about 6 GB) was considered and deferred: slower, heavier on 16 GB RAM, and not needed for the confirm-first design.
 
 ## Evaluation
 
@@ -139,7 +162,8 @@ pytest            # no network, no API calls
 | `tests/test_reconcile.py` | Arithmetic with hand-worked expected values, float handling, insufficient float, every invalid-input class |
 | `tests/test_investigate.py` | Amount extraction, each rejection rule, order independence, malformed model output, the model-call plumbing with a fake client |
 | `tests/test_fixtures.py` | All 18 cases in `datasets/dev.json` through the real imported logic |
-| `tests/test_app.py` | Headless render of the real Streamlit page for every case, plus the simulated investigation |
+| `tests/test_app.py` | The real Streamlit page headless: every dev case, the full demo flow (CSV review, calculator, recount, simulated investigation, report), expense confirmation |
+| `tests/test_cash_count.py`, `test_transactions.py`, `test_receipts.py`, `test_report.py`, `test_providers.py` | The new modules: exact counts, strict CSV parsing and order-independent matching, OCR amount picking and tilt handling, report content, provider adapters with fakes |
 | `tests/test_models.py` | Registry lookup and hand-computed cost arithmetic |
 | `tests/test_eval.py` | Scoring rules; the runner with a mocked client: before/after validation, budget cap, leak check, error and truncation costing, dry run |
 | `tests/test_heldout_integrity.py` | Held-out cases are well-formed and don't overlap the dev set (it doesn't score the validator) |
@@ -148,10 +172,13 @@ pytest            # no network, no API calls
 
 ## Known limitations
 
-- **No held-out evaluation yet.** A local probe on the *dev* cases only (qwen2.5:7b, 2026-12-16) returned schema-valid JSON for 14 of 14 calls, averaging about 5.6 s per call. It also showed one wrong category, one missed cause, and one false explanation that the validator let through: the validator can't detect a vague note such as "no recuerdo".
+- **One held-out evaluation so far** (qwen2.5:7b, 2026-12-16, saved in `reports/`). The Spanish purchase/sale guide and the `reversed` rule were added *after* it, tuned on dev cases only, so their effect on held-out data is **not measured**; the original held-out set is now "seen", and measuring them needs a new held-out set.
+- **Uncertain wording isn't detected.** A vague note ("no recuerdo bien… $185") can still be accepted if the amount matches.
+- **Reversal detection is a narrow wording list** ("me devolvió", "se corrigió", "ya están en la caja"…). Other phrasings are missed, which leaves the money unexplained rather than wrongly explained.
 - **The held-out set is small (17 cases) and was written by the same team that wrote the rules.** It isn't independent, and real anonymised closeouts would make a stronger test set.
-- **Runs aren't deterministic.** Current models don't accept `temperature`, so repeated runs can differ; a single run gives an estimate, not a precise rate.
+- **Repeatability depends on the provider.** Local Qwen runs with temperature 0 and a fixed seed, so repeated runs on the same machine match. Anthropic models don't accept `temperature`, so their repeated runs can differ.
 - **Contradiction detection is a heuristic:** same amount plus different payment method. Two unrelated events with the same amount and different methods get flagged, which is deliberately conservative and leaves the manager to resolve it. Contradictions without a typed payment method aren't detected.
 - **Amount extraction from free text is regex-based** (`$185`, `$1,250.50`, `185 pesos`, `185 MXN`). Amounts written out in words ("ciento ochenta") aren't recognized.
-- **Not modelled yet:** denomination-level cash counts, card tips, refunds, receipt images, Clip/POS imports, the WhatsApp report, and history across shifts.
-- **No persistence or authentication.** It's a single-user local prototype.
+- **CSV formats are BeanOps' own synthetic formats**, not real tablet-POS or Clip exports. Sale-to-charge matching uses amount plus a 20-minute window, so two equal sales close together can pair differently from reality (totals are unaffected).
+- **Not modelled yet:** card tips, refunds, history across shifts, sending to WhatsApp (the report is copied by hand).
+- **No persistence or authentication.** A closeout lives in the browser session only, and receipt photos aren't stored. It's a single-user local prototype.
