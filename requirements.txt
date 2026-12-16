@@ -1,3 +1,6 @@
-streamlit
-anthropic
-python-dotenv
+# Direct runtime dependencies, pinned to the versions the test suite passed on.
+# Full transitive lock: requirements.lock.txt
+anthropic==2.21.0
+pandas==3.1.2
+python-dotenv==1.2.4
+streamlit==1.68.0
