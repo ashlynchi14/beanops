@@ -1,10 +1,10 @@
-"""Model registry: supported model IDs and their official prices.
+"""Model registry: supported model IDs, which provider serves them, and prices.
 
-Prices are USD per million tokens for the first-party Claude API, standard
+Anthropic prices are USD per million tokens for the first-party Claude API, standard
 (non-batch, global routing, no caching). Verified against
 PRICING_SOURCE on PRICING_VERIFIED; re-check before quoting costs.
 Thinking tokens are billed as output tokens and are included in
-usage.output_tokens.
+usage.output_tokens. Local (Ollama) models cost $0 in API fees.
 """
 from __future__ import annotations
 
@@ -19,25 +19,26 @@ MTOK = Decimal(1_000_000)
 @dataclass(frozen=True)
 class ModelInfo:
     id: str
+    provider: str  # "ollama" (local, free) or "anthropic" (paid)
     label: str
     input_per_mtok: Decimal
     output_per_mtok: Decimal
-    default_effort: str
+    default_effort: str | None  # None: provider has no effort setting
     max_prompt_tokens_at_price: int | None = None  # Haiku 5.5 costs more above 100k prompt tokens
 
 
 MODELS: dict[str, ModelInfo] = {
     m.id: m
     for m in (
-        ModelInfo("claude-haiku-5-5", "Claude Haiku 5.5", Decimal("0.10"), Decimal("0.50"), "medium", 100_000),
-        ModelInfo("claude-sonnet-5-5", "Claude Sonnet 5.5", Decimal("2.00"), Decimal("10.00"), "high"),
-        ModelInfo("claude-opus-5-5", "Claude Opus 5.5", Decimal("4.00"), Decimal("20.00"), "medium"),
+        ModelInfo("qwen2.5:7b", "ollama", "Qwen 2.5 7B (local, Ollama)", Decimal("0"), Decimal("0"), None),
+        ModelInfo("claude-haiku-5-5", "anthropic", "Claude Haiku 5.5", Decimal("0.10"), Decimal("0.50"), "medium", 100_000),
+        ModelInfo("claude-sonnet-5-5", "anthropic", "Claude Sonnet 5.5", Decimal("2.00"), Decimal("10.00"), "high"),
+        ModelInfo("claude-opus-5-5", "anthropic", "Claude Opus 5.5", Decimal("4.00"), Decimal("20.00"), "medium"),
     )
 }
 
-# Provisional default chosen for cost while the evaluation is pending.
-# Revisit after measuring quality on the held-out set.
-DEFAULT_MODEL = "claude-haiku-5-5"
+# Default: the free local model. Anthropic models stay available but cost money.
+DEFAULT_MODEL = "qwen2.5:7b"
 EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
 
 

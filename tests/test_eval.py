@@ -1,4 +1,4 @@
-"""Evaluation infrastructure tests. Mocked client only: no network, no cost."""
+"""Evaluation infrastructure tests. Fake providers only: no network, no cost."""
 import json
 from decimal import Decimal
 from pathlib import Path
@@ -93,42 +93,42 @@ BALANCED = {
 }
 
 
-class FakeClient:
-    """Answers by request type. Pipeline: one good + one invented proposal. Baseline: invents a cause."""
+class FakeProvider:
+    """Answers by request type. Pipeline: correct for SHORT, invents $75 for ABSTAIN. Baseline: always invents."""
+    name = "fake"
 
-    def __init__(self, fail_on=None, stop_reason="end_turn"):
+    def __init__(self, model="claude-haiku-5-5", fail_on=None, stop_reason="end"):
+        self.model = model
         self.requests = []
         self.fail_on = fail_on
         self.stop_reason = stop_reason
-        self.messages = SimpleNamespace(create=self._create)
 
-    def _create(self, **req):
+    def complete(self, req):
+        from providers import Completion
         self.requests.append(req)
-        body = req["messages"][0]["content"]
+        body = req.user
         if self.fail_on and self.fail_on in body:
             raise ConnectionError("simulated network failure")
-        if "hypotheses" in json.dumps(req["output_config"]):
-            ids = ["N1"]
-            payload = {"hypotheses": [
-                cause("unrecorded_cash_expense", "185.00", ids) if "leche" in body else cause("unrecorded_cash_expense", "75.00", ids),
-            ]}
+        amount = "185.00" if "leche" in body else "75.00"
+        if "hypotheses" in req.schema["properties"]:
+            payload = {"hypotheses": [cause("unrecorded_cash_expense", amount, ["N1"])]}
         else:
-            payload = {"expected_cash": "0", "variance": "-185.00" if "leche" in body else "-75.00",
-                       "causes": [cause("unrecorded_cash_expense", "185.00" if "leche" in body else "75.00", ["N1"])]}
-        return SimpleNamespace(stop_reason=self.stop_reason, content=[SimpleNamespace(type="text", text=json.dumps(payload))],
-                               usage=SimpleNamespace(input_tokens=2000, output_tokens=1000))
+            payload = {"expected_cash": "0", "variance": "-" + amount,
+                       "causes": [cause("unrecorded_cash_expense", amount, ["N1"])]}
+        return Completion(json.dumps(payload), self.stop_reason, 2000, 1000, self.name, self.model,
+                          {"effort": req.effort})
 
 
-def run(cases, client=None, **kw):
-    client = client or FakeClient()
-    kw.setdefault("models", ["claude-haiku-5-5"])
-    return client, runner.run_evaluation(client, cases, **kw)
+def run(cases, provider=None, models=("claude-haiku-5-5",), **kw):
+    providers = [provider] if provider else [FakeProvider(m) for m in models]
+    res = runner.run_evaluation(providers, cases, **kw)
+    return providers[0], res
 
 
 # ------------------------------------------------------------------ runner behavior
 
 def test_before_and_after_validation_from_same_call():
-    client, res = run([SHORT, ABSTAIN])
+    provider, res = run([SHORT, ABSTAIN])
     s = res["summary"]["claude-haiku-5-5"]
     # In ABSTAIN the fake model invents a $75 expense from "Todo normal." The validator must reject it.
     assert s["pipeline_raw"]["abstention_correct"] == "0/1"
@@ -136,13 +136,13 @@ def test_before_and_after_validation_from_same_call():
     assert s["pipeline_validated"]["recall"] == 1.0
     assert s["baseline"]["false_explanations"] == 1  # baseline has no validation
     # 2 cases x 2 conditions = 4 calls; pipeline raw/validated share a call
-    assert len(client.requests) == 4
+    assert len(provider.requests) == 4
     assert s["pipeline_usage"]["calls"] == 2
 
 
 def test_balanced_case_skips_pipeline_call_but_not_baseline():
-    client, res = run([BALANCED])
-    assert len(client.requests) == 1
+    provider, res = run([BALANCED])
+    assert len(provider.requests) == 1
     pipe = next(r for r in res["records"] if r["condition"] == "pipeline")
     assert pipe["called"] is False and pipe["scores"]["pipeline_validated"]["exact"]
 
@@ -158,8 +158,9 @@ def test_tokens_cost_latency_recorded():
 
 
 def test_model_never_sees_gold_or_case_metadata():
-    client, _ = run([SHORT, ABSTAIN])
-    blob = json.dumps(client.requests, ensure_ascii=False)
+    provider, _ = run([SHORT, ABSTAIN])
+    from dataclasses import asdict
+    blob = json.dumps([asdict(r) for r in provider.requests], ensure_ascii=False)
     # Note: "expected_cash" legitimately appears (it's a computed input), so we check real secrets only.
     for secret in ("SECRET", "t-short-secret-id", "gold", "rationale", "no evidence here"):
         assert secret not in blob
@@ -168,36 +169,36 @@ def test_model_never_sees_gold_or_case_metadata():
 def test_leak_check_blocks_contaminated_request():
     case = dict(SHORT, evidence=[{"id": "N1", "text": "SECRET RATIONALE"}])
     with pytest.raises(runner.LeakError):
-        runner.build_requests(case, "claude-haiku-5-5", None, 8000, runner.CONDITIONS)
+        runner.build_requests(case, None, 8000, runner.CONDITIONS)
 
 
 def test_heldout_requests_contain_no_gold_text():
     """Builds (does not send) every held-out request and checks for leaks."""
     for case in runner.load_cases(ROOT / "datasets" / "heldout.json"):
-        runner.build_requests(case, "claude-haiku-5-5", None, 8000, runner.CONDITIONS)
+        runner.build_requests(case, None, 8000, runner.CONDITIONS)
 
 
 def test_budget_stops_before_overspending():
     # Sonnet worst case per call ≈ $0.08 (8000 output tokens); each mocked call actually costs $0.014.
     limit = Decimal("0.10")
-    client, res = run([SHORT, ABSTAIN], models=["claude-sonnet-5-5"], max_cost_usd=limit)
+    provider, res = run([SHORT, ABSTAIN], models=["claude-sonnet-5-5"], max_cost_usd=limit)
     assert res["stopped_early"]
-    assert 0 < len(client.requests) < 4
+    assert 0 < len(provider.requests) < 4
     # Invariant: before every call, spent-so-far + that call's worst case fit inside the limit.
     spent = Decimal(0)
-    for req, rec in zip(client.requests, [r for r in res["records"] if r["called"]]):
-        assert spent + runner.worst_case_cost(req) <= limit
+    for req, rec in zip(provider.requests, [r for r in res["records"] if r["called"]]):
+        assert spent + runner.worst_case_cost("claude-sonnet-5-5", req) <= limit
         spent += Decimal(rec["cost_usd"])
     assert Decimal(res["spent_usd"]) == spent <= limit
 
 
 def test_zero_budget_makes_no_calls():
-    client, res = run([SHORT], max_cost_usd=Decimal("0"))
-    assert client.requests == [] and res["stopped_early"]
+    provider, res = run([SHORT], max_cost_usd=Decimal("0"))
+    assert provider.requests == [] and res["stopped_early"]
 
 
 def test_api_error_recorded_and_run_continues():
-    client, res = run([SHORT, ABSTAIN], client=FakeClient(fail_on="leche"))
+    provider, res = run([SHORT, ABSTAIN], provider=FakeProvider(fail_on="leche"))
     errors = [r for r in res["records"] if r["error"]]
     assert len(errors) == 2  # both conditions of SHORT
     assert all("ConnectionError" in r["error"] for r in errors)
@@ -205,16 +206,15 @@ def test_api_error_recorded_and_run_continues():
 
 
 def test_truncated_response_still_charged():
-    _, res = run([SHORT], client=FakeClient(stop_reason="max_tokens"), conditions=("pipeline",))
+    _, res = run([SHORT], provider=FakeProvider(stop_reason="max_tokens"), conditions=("pipeline",))
     rec = res["records"][0]
     assert rec["error"] and Decimal(rec["cost_usd"]) > 0
     assert rec["scores"]["pipeline_validated"]["abstained"]
 
 
 def test_explicit_effort_is_sent():
-    client, _ = run([SHORT], effort="low")
-    assert all(r["output_config"]["effort"] == "low" for r in client.requests)
-    assert all("fallbacks" not in r for r in client.requests)
+    provider, _ = run([SHORT], effort="low")
+    assert all(r.effort == "low" for r in provider.requests)
 
 
 def test_estimate_is_offline_and_bounded():
@@ -225,18 +225,18 @@ def test_estimate_is_offline_and_bounded():
     assert Decimal(row["expected_usd"]) < Decimal(row["worst_case_usd"])
 
 
-def test_main_dry_run_never_creates_client(capsys):
-    def boom():
-        raise AssertionError("client must not be created in a dry run")
-    assert runner.main(["--dataset", str(ROOT / "datasets" / "heldout.json")], client_factory=boom) == 0
-    assert "No API calls were made" in capsys.readouterr().out
+def test_main_dry_run_never_creates_provider(capsys):
+    def boom(model):
+        raise AssertionError("provider must not be created in a dry run")
+    assert runner.main(["--dataset", str(ROOT / "datasets" / "heldout.json")], provider_factory=boom) == 0
+    assert "No model calls were made" in capsys.readouterr().out
 
 
 def test_main_live_with_mock_writes_report(tmp_path, capsys):
     dataset = tmp_path / "mini.json"
     dataset.write_text(json.dumps({"cases": [SHORT, ABSTAIN]}), encoding="utf-8")
     assert runner.main(["--dataset", str(dataset), "--live", "--out", str(tmp_path / "out")],
-                       client_factory=FakeClient) == 0
+                       provider_factory=FakeProvider) == 0
     run_dir = next((tmp_path / "out").iterdir())
     assert {p.name for p in run_dir.iterdir()} == {"records.jsonl", "summary.json", "summary.md"}
     assert len((run_dir / "records.jsonl").read_text().splitlines()) == 4
@@ -247,3 +247,10 @@ def test_casescore_roundtrip():
     s = score_case([], [])
     from dataclasses import asdict
     assert CaseScore(**asdict(s)) == s
+
+
+def test_local_model_costs_nothing_and_budget_never_blocks_it():
+    provider, res = run([SHORT, ABSTAIN], models=("qwen2.5:7b",), max_cost_usd=Decimal("0"))
+    assert len(provider.requests) == 4 and res["stopped_early"] is None
+    assert Decimal(res["spent_usd"]) == 0
+    assert all(r["provider"] == "fake" and r["model"] == "qwen2.5:7b" for r in res["records"])

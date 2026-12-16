@@ -13,7 +13,7 @@ import json
 from typing import Any
 
 from investigate import CATEGORIES
-from models import get_model
+from providers import LLMRequest
 
 BASELINE_SYSTEM = """You help the manager of a café in Mexico City close the cash register.
 
@@ -44,20 +44,14 @@ BASELINE_SCHEMA = {
 }
 
 
-def build_request(model_input: dict, model: str, effort: str | None = None, max_tokens: int = 16000) -> dict:
+def build_request(model_input: dict, max_tokens: int = 8000, effort: str | None = None) -> LLMRequest:
     """model_input holds ONLY 'closeout' and 'evidence' (see evals.runner.model_input)."""
-    info = get_model(model)
     payload: dict[str, Any] = {
         "currency": "MXN",
         "shift": model_input["closeout"],
         "staff_notes": model_input["evidence"],
         "categories": {k: v.label for k, v in CATEGORIES.items()},
     }
-    return {
-        "model": model,
-        "max_tokens": max_tokens,
-        "system": BASELINE_SYSTEM,
-        "messages": [{"role": "user", "content": json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=1)}],
-        "output_config": {"effort": effort or info.default_effort,
-                          "format": {"type": "json_schema", "schema": BASELINE_SCHEMA}},
-    }
+    return LLMRequest(system=BASELINE_SYSTEM,
+                      user=json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=1),
+                      schema=BASELINE_SCHEMA, max_tokens=max_tokens, effort=effort)

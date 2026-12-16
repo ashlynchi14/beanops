@@ -33,12 +33,13 @@ from evals.scoring import aggregate, latency_summary, score_case
 from investigate import (
     InvestigationError,
     build_request,
-    extract_text,
+    check_completion,
     parse_evidence,
     parse_model_text,
     validate_hypotheses,
 )
 from models import EFFORT_LEVELS, MODELS, cost_usd, get_model
+from providers import LLMRequest, Provider, make_provider
 from reconcile import Status, reconcile_dict
 
 CONDITIONS = ("pipeline", "baseline")
@@ -84,80 +85,76 @@ def model_input(case: dict) -> dict:
     return {"closeout": copy.deepcopy(case["closeout"]), "evidence": copy.deepcopy(case["evidence"])}
 
 
-def assert_no_leak(request: dict, case: dict) -> None:
-    blob = json.dumps(request, ensure_ascii=False)
+def assert_no_leak(request: LLMRequest, case: dict) -> None:
+    blob = json.dumps(asdict(request), ensure_ascii=False)
     forbidden = [case.get("id"), case.get("description"), case.get("gold", {}).get("rationale")]
     for text in forbidden:
         if text and text in blob:
             raise LeakError(f"request for {case.get('id')} contains evaluation-only text")
 
 
-def estimate_input_tokens(request: dict) -> int:
-    text = json.dumps({k: request[k] for k in ("system", "messages", "output_config")}, ensure_ascii=False)
+def estimate_input_tokens(request: LLMRequest) -> int:
+    text = request.system + request.user + json.dumps(request.schema, ensure_ascii=False)
     return math.ceil(len(text) / CHARS_PER_TOKEN)
 
 
-def worst_case_cost(request: dict) -> Decimal:
-    return cost_usd(request["model"], estimate_input_tokens(request), request["max_tokens"])
+def worst_case_cost(model: str, request: LLMRequest) -> Decimal:
+    return cost_usd(model, estimate_input_tokens(request), request.max_tokens)
 
 
-def build_requests(case: dict, model: str, effort: str | None, max_tokens: int, conditions) -> dict[str, dict | None]:
+def build_requests(case: dict, effort: str | None, max_tokens: int, conditions) -> dict[str, LLMRequest | None]:
     """Requests per condition; None means no call is needed (balanced drawer in the pipeline)."""
     mi = model_input(case)
     recon = reconcile_dict(mi["closeout"])
     evidence = parse_evidence(mi["evidence"], recon)
-    out: dict[str, dict | None] = {}
+    out: dict[str, LLMRequest | None] = {}
     if "pipeline" in conditions:
-        out["pipeline"] = None if recon.status is Status.BALANCED else build_request(recon, evidence, model, effort, max_tokens)
+        out["pipeline"] = None if recon.status is Status.BALANCED else build_request(recon, evidence, max_tokens, effort)
     if "baseline" in conditions:
-        out["baseline"] = baseline.build_request(mi, model, effort, max_tokens)
+        out["baseline"] = baseline.build_request(mi, max_tokens, effort)
     for req in out.values():
         if req is not None:
             assert_no_leak(req, case)
     return out
 
 
-def _usage(response: Any) -> tuple[int, int]:
-    u = getattr(response, "usage", None)
-    return int(getattr(u, "input_tokens", 0) or 0), int(getattr(u, "output_tokens", 0) or 0)
-
-
-def run_case(client: Any, case: dict, model: str, effort: str | None, max_tokens: int,
+def run_case(provider: Provider, case: dict, effort: str | None, max_tokens: int,
              conditions, budget: Budget) -> list[dict]:
     """Run every condition for one case. Returns one record per condition."""
     mi = model_input(case)
     recon = reconcile_dict(mi["closeout"])
     evidence = parse_evidence(mi["evidence"], recon)
     gold = case["gold"]["causes"]
-    requests = build_requests(case, model, effort, max_tokens, conditions)
+    model = provider.model
+    requests = build_requests(case, effort, max_tokens, conditions)
     records = []
     for condition, request in requests.items():
         rec: dict[str, Any] = {
-            "case_id": case["id"], "condition": condition, "model": model,
-            "effort": (request or {}).get("output_config", {}).get("effort", effort),
-            "called": request is not None, "latency_s": None, "input_tokens": 0, "output_tokens": 0,
+            "case_id": case["id"], "condition": condition, "model": model, "provider": provider.name,
+            "settings": None, "called": request is not None, "latency_s": None, "input_tokens": 0, "output_tokens": 0,
             "cost_usd": "0", "stop_reason": None, "error": None, "response_text": None, "scores": {},
         }
         predictions: list = []
         variance_pred = None
         if request is not None:
-            budget.reserve(worst_case_cost(request))  # raises BudgetExceeded: nothing sent
+            budget.reserve(worst_case_cost(model, request))  # raises BudgetExceeded: nothing sent
             start = time.perf_counter()
             try:
-                response = client.messages.create(**request)
+                completion = provider.complete(request)
             except Exception as exc:  # network/auth/rate-limit: record, do not guess
                 rec["latency_s"] = round(time.perf_counter() - start, 3)
                 rec["error"] = f"{type(exc).__name__}: {exc}"
                 records.append(rec)
                 continue
             rec["latency_s"] = round(time.perf_counter() - start, 3)
-            rec["input_tokens"], rec["output_tokens"] = _usage(response)
+            rec["input_tokens"], rec["output_tokens"] = completion.input_tokens, completion.output_tokens
+            rec["settings"] = completion.settings
             cost = cost_usd(model, rec["input_tokens"], rec["output_tokens"])
             budget.charge(cost)
             rec["cost_usd"] = str(cost)
-            rec["stop_reason"] = getattr(response, "stop_reason", None)
+            rec["stop_reason"] = completion.stop_reason
             try:
-                text = extract_text(response)
+                text = check_completion(completion)
                 rec["response_text"] = text
                 if condition == "pipeline":
                     predictions = parse_model_text(text, "hypotheses")
@@ -183,17 +180,18 @@ def run_case(client: Any, case: dict, model: str, effort: str | None, max_tokens
     return records
 
 
-def run_evaluation(client: Any, cases: list[dict], models: list[str], effort: str | None = None,
+def run_evaluation(providers: list[Provider], cases: list[dict], effort: str | None = None,
                    conditions=CONDITIONS, max_cost_usd: Decimal = Decimal("2"),
                    max_tokens: int = DEFAULT_MAX_TOKENS, on_record: Callable[[dict], None] | None = None) -> dict:
     budget = Budget(max_cost_usd)
     records: list[dict] = []
     stopped = None
-    for model in models:
+    for provider in providers:
+        model = provider.model
         get_model(model)
         for case in cases:
             try:
-                new = run_case(client, case, model, effort, max_tokens, conditions, budget)
+                new = run_case(provider, case, effort, max_tokens, conditions, budget)
             except BudgetExceeded as exc:
                 stopped = f"{model} / {case['id']}: {exc}"
                 break
@@ -242,12 +240,12 @@ def estimate(cases: list[dict], models: list[str], effort: str | None, condition
         calls = input_tokens = 0
         worst = Decimal(0)
         for case in cases:
-            for req in build_requests(case, model, effort, max_tokens, conditions).values():
+            for req in build_requests(case, effort, max_tokens, conditions).values():
                 if req is None:
                     continue
                 calls += 1
                 input_tokens += estimate_input_tokens(req)
-                worst += worst_case_cost(req)
+                worst += worst_case_cost(model, req)
         expected = cost_usd(model, input_tokens, calls * assumed_output_tokens)
         rows.append({"model": model, "calls": calls, "est_input_tokens": input_tokens,
                      "assumed_output_tokens_per_call": assumed_output_tokens,
@@ -291,16 +289,17 @@ def write_report(out_dir: Path, result: dict, config: dict) -> Path:
     return path
 
 
-def main(argv: list[str] | None = None, client_factory: Callable[[], Any] | None = None) -> int:
+def main(argv: list[str] | None = None, provider_factory: Callable[[str], Provider] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--dataset", default="datasets/heldout.json")
-    p.add_argument("--models", default="claude-haiku-5-5", help=f"comma-separated, from: {', '.join(MODELS)}")
-    p.add_argument("--effort", choices=EFFORT_LEVELS, default=None, help="default: each model's own default")
+    p.add_argument("--models", default="qwen2.5:7b", help=f"comma-separated, from: {', '.join(MODELS)}")
+    p.add_argument("--effort", choices=EFFORT_LEVELS, default=None,
+                   help="Anthropic only; default: each model's own default")
     p.add_argument("--conditions", default=",".join(CONDITIONS))
     p.add_argument("--max-cost-usd", type=Decimal, default=Decimal("2"))
     p.add_argument("--max-tokens", type=int, default=DEFAULT_MAX_TOKENS)
     p.add_argument("--out", default="eval_results")
-    p.add_argument("--live", action="store_true", help="actually call the API (costs money)")
+    p.add_argument("--live", action="store_true", help="actually call the model (paid for Anthropic models)")
     args = p.parse_args(argv)
 
     models = [m.strip() for m in args.models.split(",") if m.strip()]
@@ -315,20 +314,19 @@ def main(argv: list[str] | None = None, client_factory: Callable[[], Any] | None
     est = estimate(cases, models, args.effort, conditions, args.max_tokens)
     print(json.dumps(est, indent=2))
     if not args.live:
-        print("\nDry run only. No API calls were made. Re-run with --live to spend money.")
+        print("\nDry run only. No model calls were made. Re-run with --live to call the model(s).")
         return 0
 
-    if client_factory is None:
-        import anthropic
+    if provider_factory is None:
         from dotenv import load_dotenv
 
         load_dotenv()
-        client_factory = anthropic.Anthropic
+        provider_factory = make_provider
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     config = {"timestamp": stamp, "dataset": args.dataset, "models": models, "effort": args.effort,
               "conditions": list(conditions), "max_tokens": args.max_tokens, "max_cost_usd": str(args.max_cost_usd),
               "estimate": est}
-    result = run_evaluation(client_factory(), cases, models, args.effort, conditions, args.max_cost_usd,
+    result = run_evaluation([provider_factory(m) for m in models], cases, args.effort, conditions, args.max_cost_usd,
                             args.max_tokens,
                             on_record=lambda r: print(f"{r['model']} {r['case_id']} {r['condition']}: "
                                                       f"${r['cost_usd']} {r['error'] or ''}", file=sys.stderr))

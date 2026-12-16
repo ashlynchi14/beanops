@@ -29,6 +29,7 @@ from investigate import (
     validate_hypotheses,
 )
 from models import DEFAULT_MODEL, EFFORT_LEVELS, MODELS
+from providers import make_provider
 from reconcile import (
     DEFAULT_NEXT_FLOAT,
     DEFAULT_OPENING_FLOAT,
@@ -39,7 +40,7 @@ from reconcile import (
 )
 
 load_dotenv()
-ENV_MODEL = os.getenv("ANTHROPIC_MODEL", DEFAULT_MODEL)
+ENV_MODEL = os.getenv("BEANOPS_MODEL") or os.getenv("ANTHROPIC_MODEL") or DEFAULT_MODEL
 CASES_PATH = Path(__file__).parent / "datasets" / "dev.json"
 
 st.set_page_config(page_title="BeanOps · Cierre de caja", page_icon="☕")
@@ -84,13 +85,21 @@ st.caption("Prototipo con datos sintéticos · Montos en pesos mexicanos (MXN) �
 with st.sidebar:
     st.subheader("Modelo de IA")
     model_ids = list(MODELS)
-    MODEL = st.selectbox(
-        "Modelo", model_ids, index=model_ids.index(ENV_MODEL) if ENV_MODEL in MODELS else 0,
-        format_func=lambda m: f"{MODELS[m].label} (${MODELS[m].input_per_mtok}/${MODELS[m].output_per_mtok} USD por millón de tokens)",
-    )
-    EFFORT = st.selectbox("Esfuerzo (effort)", EFFORT_LEVELS, index=EFFORT_LEVELS.index(MODELS[MODEL].default_effort))
+    def model_label(m: str) -> str:
+        info = MODELS[m]
+        if info.input_per_mtok == 0 and info.output_per_mtok == 0:
+            return f"{info.label} · gratis"
+        return f"{info.label} · de pago (${info.input_per_mtok}/${info.output_per_mtok} USD por millón de tokens)"
+
+    MODEL = st.selectbox("Modelo", model_ids, index=model_ids.index(ENV_MODEL) if ENV_MODEL in MODELS else 0,
+                         format_func=model_label)
+    INFO = MODELS[MODEL]
+    IS_PAID = INFO.input_per_mtok > 0 or INFO.output_per_mtok > 0
+    EFFORT = None
+    if INFO.default_effort is not None:  # only providers that support an effort setting
+        EFFORT = st.selectbox("Esfuerzo (effort)", EFFORT_LEVELS, index=EFFORT_LEVELS.index(INFO.default_effort))
     if ENV_MODEL not in MODELS:
-        st.warning(f"ANTHROPIC_MODEL='{ENV_MODEL}' no está en el registro de modelos; se usa {MODEL}.")
+        st.warning(f"El modelo '{ENV_MODEL}' de .env no está en el registro de modelos; se usa {MODEL}.")
 
 cases = load_cases()
 labels = ["Cierre en blanco"] + [f"{c['id']}: {c['description']}" for c in cases]
@@ -263,25 +272,23 @@ if recon.status is Status.BALANCED:
     st.success("La caja cuadra. No hace falta investigar.")
 else:
     # Cache by exact case content so reruns (downloads, widget clicks) never pay twice.
-    cache_key = hashlib.sha256((MODEL + EFFORT + build_user_message(recon, evidence)).encode()).hexdigest()
+    cache_key = hashlib.sha256((MODEL + str(EFFORT) + build_user_message(recon, evidence)).encode()).hexdigest()
     store = st.session_state.setdefault("investigations", {})
 
     simulated = case.get("simulated_model_output") if case else None
     c1, c2 = st.columns(2)
     if simulated is not None and c1.button("Probar con respuesta simulada (sin costo)"):
         store["sim-" + cache_key] = validate_hypotheses(simulated, recon, evidence)
-    if c2.button("Investigar con IA (1 llamada de pago)", type="primary",
-                 disabled=cache_key in store, help=f"Modelo: {MODEL} · esfuerzo: {EFFORT}"):
+    label = "Investigar con IA (1 llamada de pago)" if IS_PAID else "Investigar con IA local (sin costo)"
+    if c2.button(label, type="primary", disabled=cache_key in store, help=f"Modelo: {MODEL}"):
         try:
-            import anthropic
-
-            with st.spinner("Consultando al modelo…"):
-                store[cache_key] = investigate(anthropic.Anthropic(), recon, evidence, MODEL, EFFORT)
+            with st.spinner("Consultando al modelo… (un modelo local puede tardar unos segundos)"):
+                store[cache_key] = investigate(make_provider(MODEL), recon, evidence, EFFORT)
         except InvestigationError as exc:
             st.error(f"La investigación falló; no se registró ninguna conclusión. {exc}")
         except Exception as exc:  # network, auth, rate limit: report, never guess
-            st.error(f"No se pudo consultar el modelo ({type(exc).__name__}); no se registró ninguna conclusión. "
-                     "Revise ANTHROPIC_API_KEY en .env.")
+            hint = "Revise ANTHROPIC_API_KEY en .env." if INFO.provider == "anthropic" else "¿Está abierta la app de Ollama?"
+            st.error(f"No se pudo consultar el modelo ({type(exc).__name__}); no se registró ninguna conclusión. {hint}")
 
     if cache_key in store:
         show(store[cache_key], simulated=False)

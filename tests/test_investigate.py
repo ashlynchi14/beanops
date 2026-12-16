@@ -294,49 +294,55 @@ def test_result_is_json_serializable():
     assert out["rejected"][0]["rejection_reasons"][0]["code"] == "unknown_evidence"
 
 
-# ---------- model call plumbing (fake client, no network) ----------
+# ---------- model call plumbing (fake provider, no network) ----------
 
-class FakeClient:
-    def __init__(self, text=None, stop_reason="end_turn"):
-        self.calls = []
-        content = [SimpleNamespace(type="text", text=text)] if text is not None else []
-        self._response = SimpleNamespace(stop_reason=stop_reason, content=content)
-        self.messages = SimpleNamespace(create=self._create)
+from providers import Completion, ProviderError  # noqa: E402
 
-    def _create(self, **kwargs):
-        self.calls.append(kwargs)
-        return self._response
+
+class FakeProvider:
+    name, model = "fake", "fake-model"
+
+    def __init__(self, text=None, stop_reason="end", error=None):
+        self.calls, self.text, self.stop_reason, self.error = [], text, stop_reason, error
+
+    def complete(self, request):
+        self.calls.append(request)
+        if self.error:
+            raise self.error
+        return Completion(self.text, self.stop_reason, 100, 50, self.name, self.model, {})
 
 
 def test_investigate_end_to_end_with_fake_model():
     r = shortage("185.00")
     e = ev(r, {"id": "N1", "text": "Compré leche por $185", "method": "efectivo"})
-    client = FakeClient(json.dumps({"hypotheses": [hyp(["N1"])]}))
-    res = investigate(client, r, e)
+    provider = FakeProvider(json.dumps({"hypotheses": [hyp(["N1"])]}))
+    res = investigate(provider, r, e)
     assert res.outcome is Outcome.FULLY_EXPLAINED
-    sent = client.calls[0]
-    assert sent["model"] == "claude-haiku-5-5"
-    assert sent["output_config"]["effort"] == "medium"
-    assert "fallbacks" not in sent and "betas" not in sent  # results must be attributable to one model
-    assert sent["output_config"]["format"]["schema"] == OUTPUT_SCHEMA
-    assert "Compré leche por $185" in sent["messages"][0]["content"]
+    sent = provider.calls[0]
+    assert sent.schema == OUTPUT_SCHEMA
+    assert "Compré leche por $185" in sent.user
 
 
-def test_balanced_closeout_makes_no_api_call():
-    client = FakeClient("{}")
-    res = investigate(client, balanced(), ())
-    assert client.calls == [] and res.outcome is Outcome.NO_DISCREPANCY
+def test_balanced_closeout_makes_no_model_call():
+    provider = FakeProvider("{}")
+    res = investigate(provider, balanced(), ())
+    assert provider.calls == [] and res.outcome is Outcome.NO_DISCREPANCY
 
 
 @pytest.mark.parametrize("stop", ["refusal", "max_tokens"])
 def test_bad_stop_reasons_raise(stop):
     with pytest.raises(InvestigationError):
-        investigate(FakeClient('{"hypotheses": []}', stop_reason=stop), shortage(), ())
+        investigate(FakeProvider('{"hypotheses": []}', stop_reason=stop), shortage(), ())
 
 
-def test_missing_text_block_raises():
+def test_missing_text_raises():
     with pytest.raises(InvestigationError):
-        investigate(FakeClient(None), shortage(), ())
+        investigate(FakeProvider(None), shortage(), ())
+
+
+def test_provider_error_becomes_investigation_error():
+    with pytest.raises(InvestigationError, match="Ollama"):
+        investigate(FakeProvider(error=ProviderError("No se pudo conectar con Ollama")), shortage(), ())
 
 
 @pytest.mark.parametrize("text", ["not json", '```json\n{"hypotheses": []}\n```', "[]", '{"hyp": []}'])
@@ -356,13 +362,5 @@ def test_schema_enum_matches_categories():
     assert set(enum) == set(CATEGORIES)
 
 
-def test_effort_and_model_are_configurable():
-    r = shortage()
-    req = build_request(r, (), model="claude-sonnet-5-5", effort="low")
-    assert req["model"] == "claude-sonnet-5-5" and req["output_config"]["effort"] == "low"
-
-
-def test_unknown_model_rejected():
-    from models import UnknownModelError
-    with pytest.raises(UnknownModelError):
-        build_request(shortage(), (), model="gpt-something")
+def test_effort_is_passed_through():
+    assert build_request(shortage(), (), effort="low").effort == "low"
