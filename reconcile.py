@@ -123,6 +123,8 @@ def to_money(value: Any, label: str, *, positive: bool = False) -> Decimal:
         amount = Decimal(str(value))
     elif isinstance(value, str):
         text = value.strip()
+        if text.startswith("-"):
+            raise CloseoutError([f"{label}: el monto no puede ser negativo."])
         if not _PLAIN_DECIMAL.match(text):
             raise CloseoutError([f"{label}: '{value}' no es un monto válido (use por ejemplo 1250.50)."])
         amount = Decimal(text)
