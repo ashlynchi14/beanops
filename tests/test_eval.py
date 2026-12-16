@@ -254,3 +254,89 @@ def test_local_model_costs_nothing_and_budget_never_blocks_it():
     assert len(provider.requests) == 4 and res["stopped_early"] is None
     assert Decimal(res["spent_usd"]) == 0
     assert all(r["provider"] == "fake" and r["model"] == "qwen2.5:7b" for r in res["records"])
+
+
+# ------------------------------------------------------------------ agent condition
+
+class AgentScript(FakeProvider):
+    """Pipeline requests: answered like FakeProvider. Agent turns: search notes, then finalize per `mode`."""
+
+    def __init__(self, mode="good", model="qwen2.5:7b"):
+        super().__init__(model)
+        self.mode = mode
+
+    def complete(self, req):
+        from providers import Completion
+        if "action" not in req.schema["properties"]:
+            return super().complete(req)
+        self.requests.append(req)
+        if self.mode == "broken":
+            return Completion("not json", "end", 50, 5, self.name, self.model, {})
+        if not req.history:
+            action = {"action": "search_shift_notes", "query": ""}
+        elif self.mode == "abstain":
+            action = {"action": "finalize_investigation", "explanations": [], "abstain_reason": "insuficiente"}
+        else:
+            amount = "185.00" if "leche" in "".join(m["content"] for m in req.history) + req.user else "75.00"
+            action = {"action": "finalize_investigation",
+                      "explanations": [cause("unrecorded_cash_expense", amount, ["N1"])]}
+        return Completion(json.dumps(action), "end", 50, 5, self.name, self.model, {})
+
+
+def agent_records(cases, mode):
+    res = runner.run_evaluation([AgentScript(mode)], cases, conditions=("pipeline", "agent"), max_cost_usd=Decimal(0))
+    return {(r["case_id"], r["condition"]): r for r in res["records"]}, res
+
+
+def test_agent_success_scored_agent_only_and_with_fallback():
+    recs, res = agent_records([SHORT, ABSTAIN, BALANCED], "good")
+    a = recs[("t-short-secret-id", "agent")]
+    assert a["status"] == "finalized" and a["scores"]["agent_validated"]["exact"] and not a["fallback_used"]
+    assert a["gold_evidence_coverage"] == 1.0 and a["tool_counts"] == {"search_shift_notes": 1, "finalize_investigation": 1}
+    assert a["trace"][0]["result"]["results"][0]["id"] == "N1"  # the real tool result is preserved
+    b = recs[("t-abstain", "agent")]  # invents $75 from "Todo normal." → validator rejects it
+    assert b["predictions_raw"] and not b["predictions_validated"] and b["scores"]["agent_validated"]["exact"]
+    assert recs[("t-balanced", "agent")]["status"] == "no_discrepancy" and not recs[("t-balanced", "agent")]["called"]
+    beh = res["summary"]["qwen2.5:7b"]["agent_behaviour"]
+    assert beh["status"] == {"finalized": 2, "abstained": 0, "failed": 0, "no_discrepancy": 1}
+
+
+def test_abstention_is_not_a_failure_and_gets_no_fallback():
+    recs, res = agent_records([SHORT], "abstain")
+    a = recs[("t-short-secret-id", "agent")]
+    assert a["status"] == "abstained" and not a["fallback_used"]
+    assert not a["scores"]["agent_with_fallback"]["exact"]  # abstaining on a real cause stays wrong
+    assert res["summary"]["qwen2.5:7b"]["agent_behaviour"]["failure_reasons"] == {}
+
+
+def test_failure_uses_pipeline_only_in_fallback_variant():
+    recs, res = agent_records([SHORT], "broken")
+    a = recs[("t-short-secret-id", "agent")]
+    assert a["status"] == "failed" and a["failure_reason"] == "invalid_output" and a["fallback_used"]
+    assert not a["scores"]["agent_validated"]["exact"]   # agent-only: failure counts as nothing explained
+    assert a["scores"]["agent_with_fallback"]["exact"]   # fallback: pipeline's correct answer
+    beh = res["summary"]["qwen2.5:7b"]["agent_behaviour"]
+    assert beh["failure_reasons"] == {"invalid_output": 1} and beh["fallback_used"] == 1
+
+
+def test_every_agent_turn_is_leak_checked():
+    provider = AgentScript("good")
+    runner.run_evaluation([provider], [SHORT], conditions=("agent",), max_cost_usd=Decimal(0))
+    from dataclasses import asdict
+    blob = json.dumps([asdict(r) for r in provider.requests], ensure_ascii=False)
+    for secret in ("t-short-secret-id", "SECRET DESCRIPTION", "SECRET RATIONALE"):
+        assert secret not in blob
+
+
+def test_agent_refuses_paid_models():
+    with pytest.raises(ValueError, match="free local"):
+        runner.run_evaluation([AgentScript("good", model="claude-haiku-5-5")], [SHORT], conditions=("agent",),
+                              max_cost_usd=Decimal(5))
+
+
+def test_v2_dataset_runs_end_to_end_with_fakes():
+    cases = runner.load_cases(ROOT / "datasets" / "heldout_v2.json")
+    res = runner.run_evaluation([AgentScript("good")], cases, conditions=("pipeline", "baseline", "agent"),
+                                max_cost_usd=Decimal(0))
+    assert len(res["records"]) == 3 * len(cases)
+    assert all(r["error"] is None for r in res["records"])
