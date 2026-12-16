@@ -1,0 +1,117 @@
+{
+  "config": {
+    "timestamp": "20261216T053720Z",
+    "dataset": "datasets/heldout.json",
+    "models": [
+      "qwen2.5:7b"
+    ],
+    "effort": null,
+    "conditions": [
+      "pipeline",
+      "baseline"
+    ],
+    "max_tokens": 8000,
+    "max_cost_usd": "0",
+    "estimate": {
+      "rows": [
+        {
+          "model": "qwen2.5:7b",
+          "calls": 33,
+          "est_input_tokens": 35396,
+          "assumed_output_tokens_per_call": 1500,
+          "expected_usd": "0.0000",
+          "worst_case_usd": "0.0000"
+        }
+      ],
+      "expected_total_usd": "0.0000",
+      "worst_case_total_usd": "0.0000"
+    }
+  },
+  "summary": {
+    "qwen2.5:7b": {
+      "pipeline_raw": {
+        "cases": 17,
+        "exact_case_accuracy": 0.5294,
+        "precision": 0.5,
+        "recall": 0.6154,
+        "category_recall": 0.6154,
+        "amount_accuracy_given_category": 1.0,
+        "evidence_accuracy_given_category": 1.0,
+        "explained_amount_accuracy": 0.5882,
+        "predictions": 16,
+        "gold_causes": 13,
+        "false_explanations": 8,
+        "unsupported_explanations": 8,
+        "malformed_predictions": 0,
+        "cases_with_false_explanation": 7,
+        "abstention_correct": "3/7",
+        "abstention_rate": 0.4286,
+        "over_abstention": "0/10",
+        "variance_accuracy": null
+      },
+      "pipeline_validated": {
+        "cases": 17,
+        "exact_case_accuracy": 0.7059,
+        "precision": 0.8889,
+        "recall": 0.6154,
+        "category_recall": 0.6154,
+        "amount_accuracy_given_category": 1.0,
+        "evidence_accuracy_given_category": 1.0,
+        "explained_amount_accuracy": 0.7059,
+        "predictions": 9,
+        "gold_causes": 13,
+        "false_explanations": 1,
+        "unsupported_explanations": 1,
+        "malformed_predictions": 0,
+        "cases_with_false_explanation": 1,
+        "abstention_correct": "6/7",
+        "abstention_rate": 0.8571,
+        "over_abstention": "3/10",
+        "variance_accuracy": null
+      },
+      "baseline": {
+        "cases": 17,
+        "exact_case_accuracy": 0.1765,
+        "precision": 0.1818,
+        "recall": 0.3077,
+        "category_recall": 0.3846,
+        "amount_accuracy_given_category": 0.8,
+        "evidence_accuracy_given_category": 1.0,
+        "explained_amount_accuracy": 0.1765,
+        "predictions": 22,
+        "gold_causes": 13,
+        "false_explanations": 18,
+        "unsupported_explanations": 17,
+        "malformed_predictions": 11,
+        "cases_with_false_explanation": 12,
+        "abstention_correct": "0/7",
+        "abstention_rate": 0.0,
+        "over_abstention": "2/10",
+        "variance_accuracy": 0.0588
+      },
+      "pipeline_usage": {
+        "calls": 16,
+        "errors": 0,
+        "input_tokens": 12000,
+        "output_tokens": 1325,
+        "cost_usd": "0",
+        "mean_s": 8.668,
+        "median_s": 6.278,
+        "max_s": 30.887
+      },
+      "baseline_usage": {
+        "calls": 17,
+        "errors": 0,
+        "input_tokens": 7129,
+        "output_tokens": 2633,
+        "cost_usd": "0",
+        "mean_s": 14.765,
+        "median_s": 10.71,
+        "max_s": 30.52
+      }
+    }
+  },
+  "stopped_early": null,
+  "spent_usd": "0",
+  "limit_usd": "0"
+}
