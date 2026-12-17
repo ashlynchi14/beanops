@@ -38,7 +38,8 @@ def test_hidden_expense_moves_the_count_and_adds_one_expected_cause():
     sc, ch = lab.compose("clean", [{"kind": "hidden_expense", "params": {"amount": "120", "item": "hielo"}}])
     assert variance(sc) == Decimal("-120.00")
     assert sc["notes"][-1] == {"id": "N2", "text": "Pagué $120 de hielo con efectivo de la caja.",
-                               "amount": "120.00", "method": "efectivo"}
+                               "amount": "120.00", "method": "efectivo",
+                               "text_en": "I paid $120 for ice with cash from the drawer."}
     assert sc["expected"] == [{"category": "unrecorded_cash_expense", "amount": "120.00", "evidence_ids": ["N2"]}]
     assert lab.reference_check(sc) == []
 
@@ -90,3 +91,23 @@ def test_bad_input_is_reported_with_the_change_number():
         lab.compose("clean", [{"kind": "hidden_expense"}, {"kind": "hidden_expense", "params": {"item": "café"}}])
     with pytest.raises(lab.LabError, match="unknown kind"):
         lab.compose("clean", [{"kind": "nope"}])
+
+
+def test_every_displayed_record_has_an_english_translation_that_never_reaches_the_ai():
+    import api.main as api
+    from fastapi.testclient import TestClient
+    c = TestClient(api.app)
+    every_kind = [{"kind": "hidden_expense"}, {"kind": "missing_transaction"}, {"kind": "record_receipt"},
+                  {"kind": "duplicate_receipt"}, {"kind": "contradictory_note"}, {"kind": "withdrawal_returned"},
+                  {"kind": "misleading_instruction"}, {"kind": "count_error"}]
+    for b in lab.bases():
+        changes = every_kind if b["base_id"] in ("clean", "demo") else []
+        v = c.post("/api/lab/compose", json={"base_id": b["base_id"], "changes": changes}).json()
+        assert all(e["text_en"] for e in v["evidence"]), b["base_id"]
+        assert all(e["description_en"] for e in v["expenses"]), b["base_id"]
+        assert all("facts" in ch for ch in v["changes"])
+    sc, _ = lab.compose("clean", [{"kind": "hidden_expense"}])
+    d = lab.derive(sc)
+    assert all(not hasattr(e, "text_en") for e in d.evidence)  # the AI only ever gets the Spanish original
+    from investigate import build_user_message
+    assert "I paid" not in build_user_message(d.recon, d.evidence)

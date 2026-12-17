@@ -9,29 +9,25 @@ export function App() {
   const { t, lang, setLang } = useI18n();
   const [health, setHealth] = useState<Health | null>(null);
   useEffect(() => {
+    document.documentElement.lang = lang;
     const load = () => api.health().then(setHealth).catch(() => setHealth({ ollama: false, model: "", model_available: false }));
     load();
     const id = setInterval(load, 15000);
     return () => clearInterval(id);
   }, []);
-  const state = !health ? "…" : !health.ollama ? t.model_down : !health.model_available ? t.model_missing : t.model_ready;
   const ok = !!health?.ollama && !!health?.model_available;
+  const state = !health ? "…" : !health.ollama ? t.model_down : !health.model_available ? t.model_missing : t.model_ready;
 
   return (
     <div className="app">
       <header className="top">
-        <div className="mark">BEANOPS<span>/</span></div>
-        <nav>
-          <a className="on">{t.nav_lab}</a>
-          <a className="off" title={t.not_yet}>{t.nav_evidence}</a>
-          <a className="off" title={t.not_yet}>{t.nav_investigate}</a>
-        </nav>
+        <div className="mark">BEANOPS<span>/</span><b>{t.lab}</b></div>
         <div className="top-r">
-          <span className={`engine ${ok ? "ok" : "bad"}`}><i />{health?.model || "qwen2.5:7b"} · {state}</span>
-          <span className="cost">{t.cost}</span>
-          <span className="lang">
+          <a className="toplink" href="http://127.0.0.1:8501" target="_blank" rel="noreferrer">{t.closeout_link} ↗</a>
+          <span className={`engine ${ok ? "ok" : "bad"}`} title={t.cost}><i />Qwen 2.5 · {state}</span>
+          <span className="lang" role="group" aria-label="Language">
             {(["en", "es"] as const).map((l) => (
-              <button key={l} className={lang === l ? "on" : ""} onClick={() => setLang(l)}>{l.toUpperCase()}</button>
+              <button key={l} className={lang === l ? "on" : ""} aria-pressed={lang === l} onClick={() => setLang(l)}>{l.toUpperCase()}</button>
             ))}
           </span>
         </div>

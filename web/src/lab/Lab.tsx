@@ -1,17 +1,17 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, streamRun } from "../api";
-import { useI18n } from "../i18n";
+import { SCENARIO, useI18n } from "../i18n";
 import { money, secs } from "../format";
 import type { Base, Benchmark, Catalog, Change, RunData, RunSummary, View } from "../types";
-import { Prov, Section } from "../ui";
+import { More, Prov } from "../ui";
 import { Composer } from "./Composer";
-import { Allocation, HistoricalLine, Outcomes, Timeline, Trace } from "./Compare";
-import { EvidenceMatrix, LedgerStrip } from "./Scenario";
+import { Bench, Results, Tech, Timeline, Trace } from "./Compare";
+import { CashHero, Records, UsageMatrix } from "./Scenario";
 
 const sig = (baseId: string, changes: Change[]) => JSON.stringify({ b: baseId, c: changes });
 
 export function Lab({ ready }: { ready: boolean }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [bases, setBases] = useState<Base[]>([]);
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [benchmarks, setBenchmarks] = useState<Benchmark[]>([]);
@@ -51,8 +51,7 @@ export function Lab({ ready }: { ready: boolean }) {
 
   const start = useCallback(async () => {
     if (!view) return;
-    const base: RunData = { model: "", signature: sig(baseId, changes), view, methods, phase: "running", steps: [] };
-    setRun(base);
+    setRun({ model: "", signature: sig(baseId, changes), view, methods, phase: "running", steps: [] });
     const update = (f: (r: RunData) => RunData) => setRun((r) => (r ? f(r) : r));
     try {
       await streamRun({ base_id: baseId, changes, methods }, (e) => {
@@ -85,88 +84,96 @@ export function Lab({ ready }: { ready: boolean }) {
       methods: ["single", "agent"].filter((m) => m in rec), phase: "done",
       single: rec.single, agent: rec.agent, steps: rec.agent?.steps ?? [], scores: rec.scores,
     });
+    window.scrollTo({ top: 0 });
   }
 
-  const stale = run && run.signature !== sig(baseId, changes);
+  const stale = !!run && run.signature !== sig(baseId, changes);
   const v2 = benchmarks.find((b) => b.key === "heldout_v2");
+  const both = methods.length === 2;
 
   return (
     <main className="lab">
       <Composer bases={bases} catalog={catalog} baseId={baseId} setBaseId={setBaseId}
         changes={changes} setChanges={(c) => { setError(null); setChanges(c); }} view={view} error={error} />
       <div className="lab-main">
-        {view && (
-          <>
-            <div className="title-row">
-              <Prov kind="synthetic" />
-              <h1>{view.scenario.title}</h1>
-            </div>
-            <LedgerStrip view={view} />
-            <Section n="A" title={t.evidence} note={t.originals}
-              aside={view.transactions && <span className="fine">exports: {view.transactions.sales} sales · {view.transactions.charges} Clip charges · {view.transactions.matched} matched</span>}>
-              <EvidenceMatrix view={view} run={stale ? null : run} />
-            </Section>
-          </>
-        )}
+        <section className="intro">
+          <h1>{t.intro_title}</h1>
+          <p>{t.intro}</p>
+          <ol>{t.intro_steps.map((s, i) => <li key={i}><span>{i + 1}</span>{s}</li>)}</ol>
+          <p className="intro-rule">{t.intro_rule}</p>
+        </section>
+
+        {view && <CashHero view={view} />}
 
         <div className="runbar">
           <button className="go" disabled={!view || running || !ready || methods.length === 0} onClick={start}>
-            {running ? t.running : t.run}
+            {running ? t.running : both ? t.run : `${t.run_one}: ${methods[0] === "single" ? t.workflow : t.agent}`}
           </button>
           <div className="methods">
             {(["single", "agent"] as const).map((m) => (
               <label key={m} className={m}>
                 <input type="checkbox" checked={methods.includes(m)} disabled={running}
                   onChange={() => setMethods(methods.includes(m) ? methods.filter((x) => x !== m) : [...methods, m].sort().reverse())} />
-                {m === "single" ? t.single : t.agent}
+                {m === "single" ? t.workflow : t.agent}
               </label>
             ))}
           </div>
-          <p className="fine">{run ? (stale ? t.stale : run.run_id ? <>run <code>{run.run_id}</code></> : "") : t.idle}</p>
-          {run && <span className="runprov"><Prov kind="live" /></span>}
+          <p className="fine">{!ready ? t.engine_off : t.run_note}</p>
         </div>
 
         {run && (
-          <div className={`results ${stale ? "is-stale" : ""} ${running ? "is-live" : ""}`}>
+          <section className={`results ${stale ? "is-stale" : ""} ${running ? "is-live" : ""}`}>
+            <header className="sec-h">
+              <h2>{t.results}</h2>
+              <div className="sec-aside"><Prov kind="live" /></div>
+            </header>
+            {stale && <p className="warn">{t.stale}</p>}
             {run.error && <p className="err">{run.error}</p>}
-            <HistoricalLine b={v2} />
-            <Section n="B" title={t.timeline} note={t.timeline_note}><Timeline run={run} now={now} /></Section>
-            <Section n="C" title={t.allocation} note={t.allocation_note}><Allocation run={run} /></Section>
-            <Section n="D" title={t.verdict}><Outcomes run={run} /></Section>
-            {run.methods.includes("agent") && (
-              <Section n="E" title={t.trace} note={t.trace_note}><Trace steps={run.steps} live={running && !run.agent && !!run.agentStartedAt} /></Section>
-            )}
-          </div>
+            <Results run={run} now={now} />
+          </section>
         )}
 
-        <Section n={run ? "F" : "B"} title={t.history}>
-          {history.length === 0 ? <p className="fine">{t.history_empty}</p> : (
-            <table className="hist-t">
-              <tbody>
-                {history.map((h) => (
-                  <tr key={h.run_id} className={run?.run_id === h.run_id ? "cur" : ""} onClick={() => load(h.run_id)}>
-                    <td><Prov kind="live" /></td>
-                    <td className="mono">{h.created_at.slice(5, 16).replace("T", " ")}</td>
-                    <td className="mono">{h.base_id}{h.changes.length ? ` +${h.changes.length}` : ""}</td>
-                    <td className="mono num">{money(h.variance, true)}</td>
-                    <td>{h.single && <Mini label={t.single} r={h.single} />}</td>
-                    <td>{h.agent && <Mini label={t.agent} r={h.agent} agent />}</td>
-                    <td className="link">{t.load}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+        {view && <Records view={view} />}
+
+        <section className="advanced">
+          <div className="lbl">{t.more}</div>
+          {run && <More title={t.adv_timeline} note={t.adv_timeline_note}><Timeline run={run} now={now} /></More>}
+          {run?.methods.includes("agent") && (
+            <More title={t.adv_trace} note={t.adv_trace_note}>
+              <Trace steps={run.steps} live={running && !run.agent && !!run.agentStartedAt} />
+            </More>
           )}
-        </Section>
+          {run && <More title={t.adv_matrix} note={t.adv_matrix_note}><UsageMatrix view={run.view} run={run} /></More>}
+          <More title={t.adv_bench}><Bench b={v2} /></More>
+          <More title={t.adv_history}>
+            {history.length === 0 ? <p className="fine">{t.history_empty}</p> : (
+              <table className="hist-t">
+                <tbody>
+                  {history.map((h) => (
+                    <tr key={h.run_id} className={run?.run_id === h.run_id ? "cur" : ""} onClick={() => load(h.run_id)}>
+                      <td className="mono">{h.created_at.slice(5, 16).replace("T", " ")}</td>
+                      <td>{SCENARIO[lang][h.base_id]?.[0] ?? h.base_id}{h.changes.length ? ` +${h.changes.length}` : ""}</td>
+                      <td className="mono num">${money(h.variance.replace("-", ""))}</td>
+                      <td>{h.single && <Mini label={t.workflow} r={h.single} />}</td>
+                      <td>{h.agent && <Mini label={t.agent} r={h.agent} agent />}</td>
+                      <td className="link">{t.open}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </More>
+          {run && <More title={t.adv_tech}><Tech run={run} /></More>}
+        </section>
       </div>
     </main>
   );
 }
 
-function Mini({ label, r, agent }: { label: string; r: { explained: string; latency_s: number; exact: boolean | null; status?: string }; agent?: boolean }) {
+function Mini({ label, r, agent }: { label: string; r: { explained: string; latency_s: number; exact: boolean | null }; agent?: boolean }) {
   return (
     <span className={`mini ${agent ? "agent" : ""}`}>
-      <b>{label}</b> {r.exact == null ? "" : r.exact ? "✓" : "×"} {money(r.explained)} · {secs(r.latency_s)}{r.status ? ` · ${r.status}` : ""}
+      <b>{label}</b> {r.exact == null ? "" : r.exact ? "✓" : "×"} ${money(r.explained)} · {secs(r.latency_s)}
     </span>
   );
 }

@@ -150,21 +150,25 @@ cd web && npm install && npm run build && cd ..                    # once (and a
 # frontend development with hot reload: (cd web && npm run dev) → http://127.0.0.1:5173
 ```
 
-**Laboratory**
-- Start from a synthetic shift (`lab.py`: a clean balanced shift, the demo shift or a development case). Held-out sets cannot be loaded.
-- Add perturbations:
-  - **causes:** hidden expense, missing Clip charge, count error;
-  - **traps:** duplicate receipt, contradictory note, withdrawal returned, misleading instruction.
-- Each perturbation is deterministic and states how it changes the reference answer.
-- Run the single call and the agent on the identical scenario with local Qwen.
-- The page shows:
-  - the **live** steps of the agent as they happen (`on_step`), on a time axis next to the single call;
-  - how each method's accepted explanations fill the gap;
-  - which evidence each method retrieved and cited;
-  - the rejections by the validator;
-  - the full tool trace.
-- Every block is marked **live** (run now), **synthetic** (scenario) or **historical** (saved benchmark, read-only from `reports/`).
-- Lab runs are saved to `workspace/lab/runs/` (gitignored). They are experiments, not evaluation.
+**Laboratory** (English by default, Spanish toggle; add `?lang=es` to the URL):
+- **Choose a made-up shift.** Natural names; the development cases appear as "practice situations"; held-out sets can't be loaded.
+- **Add problems:** a hidden cash expense, a missing card payment, a miscount, a duplicate receipt, a contradicting note, cash taken out and put back, or a note with hidden instructions.
+- **Correct answer:** each problem is deterministic and says how it changes the correct answer.
+- **Run both approaches** on the identical shift with local Qwen:
+  - the **structured workflow**: one AI request, then the rule checker;
+  - the **autonomous agent**: a tool loop, then the same rule checker.
+- **The page leads with the cash difference and a plain-language verdict,** then:
+  - one bar per approach showing how much of the difference it explained;
+  - the accepted and rejected explanations side by side.
+- **Expandable "More detail" sections** hold:
+  - step-by-step timing;
+  - the agent's full tool log (real calls and real results);
+  - which records each approach looked at;
+  - the earlier held-out benchmark (read-only from `reports/`);
+  - run history and technical details.
+- **Shift records** keep the Spanish originals. Reference English translations (`datasets/lab_translations_en.json`) are display-only: the AI only ever receives the Spanish text.
+- **Provenance:** every block says whether it is a **live result**, a **made-up shift** or an **earlier benchmark**.
+- **Saving:** runs are saved to `workspace/lab/runs/` (gitignored). They are experiments, not evaluation.
 
 ## Evaluation
 

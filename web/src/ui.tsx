@@ -2,14 +2,13 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import type { Origin } from "./types";
 import { useI18n } from "./i18n";
 
-/** Provenance marker: live (solid), synthetic (outline), historical (hatched). Always shown, never decorative. */
+/** Where a block of information comes from: live result (solid), made-up shift (outline), earlier benchmark (hatched). */
 export function Prov({ kind }: { kind: Origin }) {
   const { t } = useI18n();
-  const label = { live: t.prov_live, synthetic: t.prov_synthetic, historical: t.prov_historical }[kind];
-  return <span className={`prov prov-${kind}`}><i />{label}</span>;
+  return <span className={`prov prov-${kind}`}><i />{t.prov[kind]}</span>;
 }
 
-/** Shared hover: the evidence ids currently pointed at, anywhere on the page. */
+/** Shared hover: the record ids currently pointed at, anywhere on the page. */
 const HoverCtx = createContext<{ ids: string[]; set: (ids: string[]) => void }>({ ids: [], set: () => {} });
 export function HoverProvider({ children }: { children: ReactNode }) {
   const [ids, set] = useState<string[]>([]);
@@ -18,7 +17,7 @@ export function HoverProvider({ children }: { children: ReactNode }) {
 export function useHover(own: string[] = []) {
   const { ids, set } = useContext(HoverCtx);
   const active = own.some((i) => ids.includes(i));
-  return { active, ids, bind: { onMouseEnter: () => set(own), onMouseLeave: () => set([]) } };
+  return { active, bind: { onMouseEnter: () => set(own), onMouseLeave: () => set([]) } };
 }
 
 export function useWidth<T extends HTMLElement>() {
@@ -33,18 +32,28 @@ export function useWidth<T extends HTMLElement>() {
   return [ref, w] as const;
 }
 
-export function Section({ n, title, note, aside, children }: {
-  n?: string; title: string; note?: ReactNode; aside?: ReactNode; children: ReactNode;
-}) {
+export function Section({ title, note, aside, children }: { title: string; note?: ReactNode; aside?: ReactNode; children: ReactNode }) {
   return (
     <section className="sec">
       <header className="sec-h">
-        {n && <span className="sec-n">{n}</span>}
         <h2>{title}</h2>
-        {note && <p className="sec-note">{note}</p>}
         {aside && <div className="sec-aside">{aside}</div>}
       </header>
+      {note && <p className="sec-note">{note}</p>}
       {children}
     </section>
+  );
+}
+
+/** Advanced material: closed by default, native <details> so it works with keyboard and screen readers. */
+export function More({ title, note, children }: { title: string; note?: string; children: ReactNode }) {
+  return (
+    <details className="more">
+      <summary>{title}</summary>
+      <div className="more-b">
+        {note && <p className="sec-note">{note}</p>}
+        {children}
+      </div>
+    </details>
   );
 }

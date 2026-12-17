@@ -10,11 +10,12 @@ export interface Catalog { perturbations: PerturbationDef[]; items: string[]; ca
 export interface Change { kind: string; params?: Record<string, string> }
 export interface AppliedChange extends Change {
   label: string; group: string; summary: string; expected_effect: string; added: string[]; removed: string[];
+  facts: Record<string, any>;
 }
 export interface Cause { category: string; amount: string; evidence_ids: string[] }
 export interface EvidenceRow {
-  id: string; text: string; amount: string | null; method?: string | null; expense_id?: string | null;
-  source: "note" | "transaction";
+  id: string; text: string; text_en: string | null; amount: string | null; method?: string | null;
+  expense_id?: string | null; source: "note" | "transaction";
 }
 export interface Ledger {
   opening_float: string; total_sales: string; card_payments: string; expenses: string; cash_sales: string;
@@ -30,7 +31,7 @@ export interface View {
   scenario: { base_id: string; title: string; origin: Origin; expected: Cause[] | null };
   changes: AppliedChange[];
   ledger: Ledger;
-  expenses: { id: string; description: string; amount: string }[];
+  expenses: { id: string; description: string; description_en: string | null; amount: string }[];
   evidence: EvidenceRow[];
   transactions: { sales: number; charges: number; tablet_total: string; clip_total: string; matched: number } | null;
   findings: Findings;

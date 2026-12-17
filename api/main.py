@@ -110,8 +110,10 @@ def _view(base_id: str, changes: list[dict]) -> dict:
         raise HTTPException(422, str(exc)) from None
     r = d.recon
     notes = {n["id"] for n in sc["notes"]}
+    tx_en = _findings_en(d.review)
     evidence = [{**rec, "source": "note" if rec["id"] in notes else "transaction",
-                 "amount": None if rec.get("amount") in (None, "") else lab._s(lab._m(rec["amount"]))}
+                 "amount": None if rec.get("amount") in (None, "") else lab._s(lab._m(rec["amount"])),
+                 "text_en": rec.get("text_en") or lab.translate(rec["text"]) or tx_en.get(rec["id"])}
                 for rec in d.evidence_records]
     availability = {}
     for p in lab.PERTURBATIONS:
@@ -129,7 +131,8 @@ def _view(base_id: str, changes: list[dict]) -> dict:
             "cash_sales": lab._s(r.cash_sales), "expected_cash": lab._s(r.expected_cash),
             "counted_cash": lab._s(r.closeout.counted_cash), "variance": lab._s(r.variance), "status": r.status.value,
         },
-        "expenses": [{"id": e.id, "description": e.description, "amount": lab._s(e.amount)}
+        "expenses": [{"id": e.id, "description": e.description, "description_en": lab.translate(e.description),
+                      "amount": lab._s(e.amount)}
                      for e in r.closeout.expenses],
         "evidence": evidence,
         "transactions": None if d.review is None else {
@@ -140,6 +143,36 @@ def _view(base_id: str, changes: list[dict]) -> dict:
         "reference_problems": lab.reference_check(sc),
         "availability": availability,
     }
+
+
+_STATE_EN = {"rechazado": "declined", "cancelado": "cancelled", "aprobado": "approved"}
+
+
+def _findings_en(review) -> dict[str, str]:
+    """English versions of the transaction findings, built from the same structured data as the Spanish text."""
+    if review is None:
+        return {}
+    sales = {s.folio: s for s in review.sales}
+    charges = {c.id: c for c in review.charges}
+    out = {}
+    for rec, f in zip(review.evidence(), review.findings):
+        amt = f"${f.amount:,.2f}"
+        if f.kind == "card_sale_without_clip":
+            s = sales[f.refs[0]]
+            text = (f"The tablet records sale {s.folio} for {amt} ({s.hora}) as paid by card, "
+                    "but Clip has no approved charge for that amount.")
+            if len(f.refs) > 1:
+                c = charges[f.refs[1]]
+                text += f" Clip shows a {_STATE_EN.get(c.estado, c.estado).upper()} charge of {amt} at {c.hora}."
+        elif f.kind == "clip_without_card_sale":
+            c = charges[f.refs[0]]
+            text = f"Clip records an approved charge {c.id} for {amt} ({c.hora}) that matches no card sale on the tablet."
+        else:
+            s = sales[f.refs[0]]
+            text = (f"Sale {s.folio} for {amt} ({s.hora}) was paid by bank transfer: it is in the tablet total, "
+                    "but that money never enters the drawer or Clip.")
+        out[rec["id"]] = text
+    return out
 
 
 @app.post("/api/lab/compose")
