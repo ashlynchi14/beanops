@@ -164,7 +164,7 @@ A case is "exact" only if the explained causes match the gold answer in category
 - macOS, for receipt OCR only.
 
 ```bash
-git clone <repo-url> beanops && cd beanops
+git clone https://github.com/ashlynchi14/beanops.git && cd beanops
 python3 -m venv .venv && source .venv/bin/activate      # or: uv venv --python 3.12 .venv
 pip install -r requirements-dev.txt
 cp .env.example .env                                     # optional: BEANOPS_MODEL, ANTHROPIC_API_KEY (paid, off by default)
